@@ -1,0 +1,8 @@
+android/.gradle/
+android/build/
+android/app/build/
+android/.kotlin/
+android/local.properties
+*.xcuserstate
+ios/CrossApp.xcodeproj/xcuserdata/
+.DS_Store

@@ -61,6 +61,7 @@ struct ContentView: View {
             row("当前时间", probe.timeString(Date()))
             row("进程", "\(probe.isBackgroundActive ? "后台" : "前台") · PID \(probe.pid) · 启动 #\(probe.launchCount)")
             row("空白判定", probe.lastGapDescription)
+            row("请求网址", probe.targetURLString)
             row("最近心跳", "\(probe.timeString(probe.lastHeartbeat)) · 共 \(probe.heartbeatCount) 次")
             row("访问统计", "共 \(probe.taskCount) 次 · 成功 \(probe.taskSuccessCount) · 失败 \(probe.taskFailCount)")
             row("最近结果", probe.lastTaskResult)
@@ -168,7 +169,7 @@ struct ContentView: View {
     }
 
     private func color(for line: String) -> Color {
-        if line.contains("[ERR]") || line.contains("失败") || line.contains("进程已终止") { return .red }
+        if line.contains("[ERR]") || line.contains("失败") || line.contains("进程已终止") || line.contains("已被终止重启") { return .red }
         if line.contains("[MANUAL]") || line.contains("[PLAN]") { return .orange }
         if line.contains("[TASK]") { return .green }
         if line.contains("[HEART]") { return .blue }

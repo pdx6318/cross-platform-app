@@ -37,6 +37,7 @@ final class BackgroundProbe: NSObject, CLLocationManagerDelegate {
     private let urlKey = "probe.targetURL"
     private let intervalKey = "probe.taskInterval"
     private let lastBeatKey = "probe.lastBeatAt"
+    private let lastPidKey = "probe.lastPid"
     private let planHourKey = "probe.planHour"
     private let planMinuteKey = "probe.planMinute"
     private let planDoneKey = "probe.planDoneDate"
@@ -54,16 +55,27 @@ final class BackgroundProbe: NSObject, CLLocationManagerDelegate {
     private(set) var isBackgroundActive: Bool = false
     private(set) var lastGapDescription: String = "—"
 
-    /// 目标网址（可编辑）
+    /// 自动纠正常见网址笔误：hthttps:// → https://、缺协议自动补 https://
+    private func normalizeURL(_ raw: String) -> String {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.hasPrefix("hthttps://") { s = String(s.dropFirst(2)) }
+        else if s.hasPrefix("hthttp://") { s = String(s.dropFirst(2)) }
+        if !s.hasPrefix("http://") && !s.hasPrefix("https://") && !s.isEmpty {
+            s = "https://" + s
+        }
+        return s
+    }
+
+    /// 目标网址（可编辑，自动归一化）
     var targetURLString: String {
         get {
             let s = UserDefaults.standard.string(forKey: urlKey) ?? ""
-            return s.isEmpty ? "https://www.baidu.com" : s
+            return s.isEmpty ? "https://www.baidu.com" : normalizeURL(s)
         }
         set {
-            let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            UserDefaults.standard.set(trimmed, forKey: urlKey)
-            appendLine(.life, "目标网址改为 \(targetURLString)")
+            let fixed = normalizeURL(newValue)
+            UserDefaults.standard.set(fixed, forKey: urlKey)
+            appendLine(.life, "目标网址设为 \(fixed)\(fixed != newValue.trimmingCharacters(in: .whitespacesAndNewlines) ? "（已自动纠正输入）" : "")")
         }
     }
 
@@ -94,6 +106,8 @@ final class BackgroundProbe: NSObject, CLLocationManagerDelegate {
 
     override init() {
         super.init()
+        // 若进程在后台被系统拉起，正确初始化后台状态，避免日志误标「前台」
+        isBackgroundActive = UIApplication.shared.applicationState == .background
         loadLaunchInfo()
         NotificationCenter.default.addObserver(self, selector: #selector(enterBackground),
                                                name: UIApplication.didEnterBackgroundNotification, object: nil)
@@ -250,13 +264,13 @@ final class BackgroundProbe: NSObject, CLLocationManagerDelegate {
     @objc private func enterBackground() {
         isBackgroundActive = true
         renewBackgroundTask()
-        appendLine(.life, "进入后台")
+        appendLine(.life, "进入后台 | PID \(pid)")
         beat()
     }
 
     @objc private func enterForeground() {
         isBackgroundActive = false
-        appendLine(.life, "回到前台")
+        appendLine(.life, "回到前台 | PID \(pid)")
         beat()
     }
 
@@ -288,7 +302,7 @@ final class BackgroundProbe: NSObject, CLLocationManagerDelegate {
         lastHeartbeat = Date()
         UserDefaults.standard.set(lastHeartbeat.timeIntervalSince1970, forKey: lastBeatKey)
         heartbeatCount += 1
-        appendLine(.heart, "心跳 #\(heartbeatCount) 正常")
+        appendLine(.heart, "心跳 #\(heartbeatCount) 正常 | PID \(pid)")
         notify(title: "[HEART] 心跳 #\(heartbeatCount)",
                body: "\(stateText()) · \(timeString(lastHeartbeat)) · PID \(pid)")
     }
@@ -419,16 +433,24 @@ final class BackgroundProbe: NSObject, CLLocationManagerDelegate {
         }
         try? "\(launchCount)\n".write(to: launchURL, atomically: true, encoding: .utf8)
 
+        let ud = UserDefaults.standard
+        let prevPid = ud.object(forKey: lastPidKey) as? Int
+        let pidChanged = prevPid != nil && prevPid != pid
         var gapText = "首次安装"
-        if let lastBeat = UserDefaults.standard.object(forKey: lastBeatKey) as? Double {
-            let gap = Date().timeIntervalSince(Date(timeIntervalSince1970: lastBeat))
-            if gap > 20 {
-                gapText = "距上次心跳 \(Int(gap)) 秒（空白期无日志 → 进程已终止）"
+        if let lastBeat = ud.object(forKey: lastBeatKey) as? Double {
+            let gap = Int(Date().timeIntervalSince(Date(timeIntervalSince1970: lastBeat)))
+            if pidChanged, let prev = prevPid {
+                gapText = "上次 PID \(prev) → 本次 PID \(pid)（进程已被终止重启），距上次心跳 \(gap) 秒"
+            } else if gap > 20 {
+                gapText = "PID \(pid) 未变，距上次心跳 \(gap) 秒（空白期无日志 → 期间被挂起）"
             } else {
-                gapText = "距上次心跳 \(Int(gap)) 秒（进程连续存活）"
+                gapText = "PID \(pid) 未变，距上次心跳 \(gap) 秒（进程连续存活）"
             }
+        } else if pidChanged, let prev = prevPid {
+            gapText = "上次 PID \(prev) → 本次 PID \(pid)（进程已被终止重启）"
         }
+        ud.set(pid, forKey: lastPidKey)
         lastGapDescription = gapText
-        appendLine(.boot, "进程启动 #\(launchCount) | PID \(pid) | \(gapText)")
+        appendLine(.boot, "进程启动 #\(launchCount) | PID \(pid) | \(isBackgroundActive ? "后台启动" : "前台启动") | \(gapText)")
     }
 }

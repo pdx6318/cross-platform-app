@@ -43,7 +43,7 @@ struct ContentView: View {
             logEndpointText = p.logEndpoint
             attachProbeParams = p.attachProbeParams
             startNow = p.startNow
-            if let s = p.startAt { startDate = nextOccurrence(of: Date(timeIntervalSince1970: s)) }
+            if let s = p.startAt { startDate = nextOccurrence(of: s) }
         }
     }
 

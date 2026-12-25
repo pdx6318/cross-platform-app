@@ -6,7 +6,10 @@ import NetworkExtension
 /// 隧道不接管公网流量，仅用于让本扩展进程保持存活
 final class PacketTunnelProvider: NEPacketTunnelProvider {
     private let store = ProbeStore.shared
-    private var fireTimer: Timer?
+    /// 扩展进程没有 UIApplication，DispatchQueue.main / Timer 依赖主 RunLoop 可能永不触发；
+    /// 使用独立 GCD 串行队列 + asyncAfter，完全不依赖 RunLoop
+    private let scheduleQueue = DispatchQueue(label: "com.example.crossapp.schedule", qos: .utility)
+    private var pendingWork: DispatchWorkItem?
     private var session: URLSession?
 
     private var completed = 0
@@ -54,8 +57,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     }
 
     override func stopTunnel(with reason: NEProviderStopReason, completionHandler: @escaping () -> Void) {
-        fireTimer?.invalidate()
-        fireTimer = nil
+        pendingWork?.cancel()
+        pendingWork = nil
         session?.finishTasksAndInvalidate()
         session = nil
         store.appendLine("Tunnel", "LIFE", "隧道停止 | reason=\(reason.rawValue) | 已完成 \(completed)/\(total)")
@@ -79,20 +82,19 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         session = URLSession(configuration: cfgSession)
 
         let startText = cfg.startAt.map { store.timeString(Date(timeIntervalSince1970: $0)) } ?? "立即"
+        let wait = cfg.startAt.map { max(0, $0 - Date().timeIntervalSince1970) } ?? 0
         store.appendLine("Tunnel", "LIFE",
-                         "启动定时 | 开始 \(startText) | 每 \(interval) 秒 | 共 \(total) 次 | \(targetURL)")
+                         "启动定时 | 开始 \(startText) | 首次等待 \(Int(wait)) 秒 | 每 \(interval) 秒 | 共 \(total) 次 | GCD 调度 | \(targetURL)")
+        scheduleNext(delay: wait)
+    }
 
-        DispatchQueue.main.async { [weak self] in
-            guard let self = self else { return }
-            if let s = cfg.startAt, s > Date().timeIntervalSince1970 {
-                let wait = s - Date().timeIntervalSince1970
-                self.fireTimer = Timer.scheduledTimer(withTimeInterval: wait, repeats: false) { [weak self] _ in
-                    self?.fire()
-                }
-            } else {
-                self.fire()
-            }
+    private func scheduleNext(delay: TimeInterval) {
+        pendingWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.fire()
         }
+        pendingWork = work
+        scheduleQueue.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     @objc private func fire() {
@@ -100,15 +102,12 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         completed += 1
         performRequest(seq: completed)
 
-        fireTimer?.invalidate()
         if completed >= total {
-            fireTimer = nil
+            pendingWork = nil
             store.appendLine("Tunnel", "LIFE",
                              "全部 \(total) 次已完成 | 成功 \(success) 失败 \(failed) | 隧道仍保持常驻")
         } else {
-            fireTimer = Timer.scheduledTimer(withTimeInterval: TimeInterval(interval), repeats: false) { [weak self] _ in
-                self?.fire()
-            }
+            scheduleNext(delay: TimeInterval(interval))
         }
     }
 

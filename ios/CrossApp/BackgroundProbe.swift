@@ -61,7 +61,7 @@ final class BackgroundProbe: NSObject {
         store.appendLine("主App", "SHARE", "日志通道 \(channelDescription)")
         store.appendLine("主App", "SHARE", "App Group 探测: \(store.groupProbeDiagnostics())")
         store.appendLine("主App", "SHARE", store.signingDiagnostics())
-        store.appendLine("主App", "SHARE", "扩展 Bundle ID: \(tunnelBundleID) | Build 7 (AppGroup 30909e)")
+        store.appendLine("主App", "SHARE", "扩展 Bundle ID: \(tunnelBundleID) | Build 8 (AppGroup 30909e, GCD 定时)")
     }
 
     private func detectGap() -> String {
@@ -130,7 +130,17 @@ final class BackgroundProbe: NSObject {
         let startText = startNow ? "立即" : date.map { store.timeString($0) } ?? "立即"
         store.appendLine("主App", "LIFE",
                          "保存配置 | 开始 \(startText) | 每 \(c.interval) 秒 | 共 \(c.count) 次 | \(c.targetURL)")
-        startTunnel(config: c)
+        // 扩展只在 startTunnel 时读取 providerConfiguration；已连接时先停再启才能应用新配置
+        let st = manager?.connection.status ?? .invalid
+        if st == .connected || st == .connecting || st == .reasserting {
+            store.appendLine("主App", "LIFE", "隧道已在运行，先停止以让扩展加载新配置")
+            manager?.connection.stopVPNTunnel()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                self?.startTunnel(config: c)
+            }
+        } else {
+            startTunnel(config: c)
+        }
     }
 
     func startTunnel(config c: ProbeConfig? = nil) {
@@ -192,21 +202,27 @@ final class BackgroundProbe: NSObject {
 
     /// 删除卡死的 VPN 配置（例如 enabled=true 但 status=1 长期连不上）
     func resetTunnelConfig() {
-        guard let mgr = manager else {
-            store.appendLine("主App", "LIFE", "没有可重置的 VPN 配置")
-            return
-        }
-        mgr.connection.stopVPNTunnel()
-        mgr.removeFromPreferences { [weak self] error in
+        NETunnelProviderManager.loadAllFromPreferences { [weak self] managers, _ in
             guard let self = self else { return }
-            if let error = error {
-                self.store.appendLine("主App", "ERR", "删除 VPN 配置失败 | \(error.localizedDescription)")
-            } else {
-                self.manager = NETunnelProviderManager()
-                self.vpnStatus = .invalid
-                self.tunnelError = ""
-                self.store.appendLine("主App", "LIFE", "已删除旧 VPN 配置，请重新点「保存并启用后台常驻」")
+            let targets = (managers ?? []).filter {
+                ($0.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier == self.tunnelBundleID
             }
+            guard !targets.isEmpty else {
+                self.store.appendLine("主App", "LIFE", "没有已保存的 VPN 配置需要重置")
+                return
+            }
+            for m in targets {
+                m.connection.stopVPNTunnel()
+                m.removeFromPreferences { err in
+                    if let err = err {
+                        self.store.appendLine("主App", "ERR", "删除 VPN 配置失败 | \(err.localizedDescription)")
+                    }
+                }
+            }
+            self.manager = NETunnelProviderManager()
+            self.vpnStatus = .invalid
+            self.tunnelError = ""
+            self.store.appendLine("主App", "LIFE", "已删除旧 VPN 配置，请重新点「保存并启用后台常驻」")
         }
     }
 

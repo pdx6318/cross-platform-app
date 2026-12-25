@@ -60,7 +60,7 @@ struct ContentView: View {
             Text("VPN 隧道扩展 · 共享日志 / Keychain · 探针参数")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            Text("Build 7 · AppGroup group.c24165f29e30909e.1~5")
+            Text("Build 8 · AppGroup group.c24165f29e30909e.1~5")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
         }

@@ -26,7 +26,7 @@ final class DNSProxyProvider: NEDNSProxyProvider {
     // MARK: - 生命周期
 
     override func startProxy(options: [String : Any]?, completionHandler: @escaping (Error?) -> Void) {
-        if let first = systemDNSSettings?.first?.servers?.first, !first.isEmpty {
+        if let first = systemDNSSettings?.first?.servers.first, !first.isEmpty {
             upstreamDNS = first
         }
         store.appendLine("DNS扩展", "BOOT",
@@ -56,10 +56,9 @@ final class DNSProxyProvider: NEDNSProxyProvider {
 
     override func handleNewFlow(_ flow: NEAppProxyFlow) -> Bool {
         if let udpFlow = flow as? NEAppProxyUDPFlow {
-            guard let local = udpFlow.localEndpoint as? NetworkExtension.NWHostEndpoint else { return false }
-            udpFlow.open(withLocalEndpoint: local) { [weak self] error in
+            udpFlow.open(withLocalFlowEndpoint: nil) { [weak self] error in
                 if let error = error {
-                    self?.store.appendLine("DNS扩展", "ERR", "UDP 本地端点失败 | \(error.localizedDescription)")
+                    self?.store.appendLine("DNS扩展", "ERR", "UDP 流打开失败 | \(error.localizedDescription)")
                     return
                 }
                 self?.readUDP(udpFlow)
@@ -67,10 +66,9 @@ final class DNSProxyProvider: NEDNSProxyProvider {
             return true
         }
         if let tcpFlow = flow as? NEAppProxyTCPFlow {
-            guard let local = tcpFlow.localEndpoint as? NetworkExtension.NWHostEndpoint else { return false }
-            tcpFlow.open(withLocalEndpoint: local) { [weak self] error in
+            tcpFlow.open(withLocalFlowEndpoint: nil) { [weak self] error in
                 if let error = error {
-                    self?.store.appendLine("DNS扩展", "ERR", "TCP 本地端点失败 | \(error.localizedDescription)")
+                    self?.store.appendLine("DNS扩展", "ERR", "TCP 流打开失败 | \(error.localizedDescription)")
                     return
                 }
                 self?.handleTCP(tcpFlow)

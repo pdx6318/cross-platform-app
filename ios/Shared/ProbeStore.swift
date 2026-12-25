@@ -2,7 +2,7 @@ import Foundation
 import Security
 
 /// 主 App 与隧道扩展共享的配置与日志存储
-/// 首选 App Group（与全能签证书中 group.c24165f29e.38989e.1~5 对齐，也就是圈×这类正规 App 用的同一套机制）：
+/// 首选 App Group（与全能签证书中 group.c24165f29e30909e.1~5 对齐，也就是圈×这类正规 App 用的同一套机制）：
 /// 扩展进程独立常驻，直接写共享目录日志文件；主 App 被划掉后只影响读取，不影响写入。
 /// 兜底：providerConfiguration 下发配置 + Keychain + 本地 UserDefaults + 可选 HTTP 上报端点。
 struct ProbeConfig: Codable {
@@ -48,11 +48,11 @@ struct ProbeConfig: Codable {
 final class ProbeStore {
     /// 与全能签证书信息中的「应用程序组」完全一致
     static let groupIDs = [
-        "group.c24165f29e.38989e.1",
-        "group.c24165f29e.38989e.2",
-        "group.c24165f29e.38989e.3",
-        "group.c24165f29e.38989e.4",
-        "group.c24165f29e.38989e.5"
+        "group.c24165f29e30909e.1",
+        "group.c24165f29e30909e.2",
+        "group.c24165f29e30909e.3",
+        "group.c24165f29e30909e.4",
+        "group.c24165f29e30909e.5"
     ]
 
     static let shared = ProbeStore()

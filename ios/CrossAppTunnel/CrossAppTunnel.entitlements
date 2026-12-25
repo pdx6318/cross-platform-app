@@ -8,11 +8,11 @@
 	</array>
 	<key>com.apple.security.application-groups</key>
 	<array>
-		<string>group.c24165f29e.38989e.1</string>
-		<string>group.c24165f29e.38989e.2</string>
-		<string>group.c24165f29e.38989e.3</string>
-		<string>group.c24165f29e.38989e.4</string>
-		<string>group.c24165f29e.38989e.5</string>
+		<string>group.c24165f29e30909e.1</string>
+		<string>group.c24165f29e30909e.2</string>
+		<string>group.c24165f29e30909e.3</string>
+		<string>group.c24165f29e30909e.4</string>
+		<string>group.c24165f29e30909e.5</string>
 	</array>
 </dict>
 </plist>

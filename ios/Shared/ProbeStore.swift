@@ -254,20 +254,29 @@ final class ProbeStore {
         }
     }
 
-    /// 追加写文件；没有 FileHandle 时先读旧内容再整体写回，绝不使用 atomically 覆盖
+    /// 按 Apple《共享数据》规范用 NSFileCoordinator 协调主 App 与扩展两个进程对共享日志的并发写入；
+    /// 协调失败时退化为直接追加写，保证日志不丢。绝不使用 atomically 覆盖旧日志。
     private func appendData(_ data: Data, to url: URL) {
         let fm = FileManager.default
-        if !fm.fileExists(atPath: url.path) {
-            try? data.write(to: url, options: .atomic)
-            return
+        func writeAppend(_ target: URL) {
+            if !fm.fileExists(atPath: target.path) {
+                try? data.write(to: target, options: .atomic)
+                return
+            }
+            if let handle = try? FileHandle(forWritingTo: target) {
+                defer { try? handle.close() }
+                handle.seekToEndOfFile()
+                handle.write(data)
+            } else if let old = try? Data(contentsOf: target) {
+                try? (old + data).write(to: target, options: .atomic)
+            }
         }
-        if let handle = try? FileHandle(forWritingTo: url) {
-            defer { try? handle.close() }
-            handle.seekToEndOfFile()
-            handle.write(data)
-        } else if let old = try? Data(contentsOf: url) {
-            try? (old + data).write(to: url, options: .atomic)
+        let coordinator = NSFileCoordinator(filePresenter: nil)
+        var coordError: NSError?
+        coordinator.coordinate(writingItemAt: url, options: [.forMerging], error: &coordError) { absURL in
+            writeAppend(absURL)
         }
+        if coordError != nil { writeAppend(url) }
     }
 
     func fullLogText() -> String {
@@ -291,10 +300,13 @@ final class ProbeStore {
         return unique.suffix(400).joined(separator: "\n")
     }
 
-    func recentLines(tags: [String]?, limit: Int = 20) -> [String] {
+    func recentLines(tags: [String]? = nil, sources: [String]? = nil, limit: Int = 20) -> [String] {
         var lines = fullLogText().split(separator: "\n").map(String.init)
         if let tags = tags {
             lines = lines.filter { line in tags.contains { line.contains("[\($0)]") } }
+        }
+        if let sources = sources {
+            lines = lines.filter { line in sources.contains { line.contains("| \($0) | PID ") } }
         }
         return Array(lines.suffix(limit))
     }

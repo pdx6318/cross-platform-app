@@ -23,10 +23,10 @@ struct ContentView: View {
                     configCard()
                     actionButtons(probe)
                     Divider()
-                    logSection(title: "隧道扩展定时访问日志（[TUNNEL] 划掉主 App 后由此写入）",
-                               lines: probe.recentLines(tags: ["TUNNEL"], limit: 24))
+                    logSection(title: "隧道扩展日志（独立进程写入 · 划掉主 App 后继续）",
+                               lines: probe.recentLines(sources: ["Tunnel"], limit: 30))
                     logSection(title: "主 App / 扩展生命周期与错误",
-                               lines: probe.recentLines(tags: ["BOOT", "LIFE", "SHARE", "MANUAL", "REMOTE", "ERR"], limit: 18))
+                               lines: probe.recentLines(sources: ["主App"], limit: 24))
                     Divider()
                     Text("定时访问运行在独立 VPN 隧道扩展进程中（上划关闭主 App 后仍由系统托管运行），与圈×的后台日志机制相同：扩展进程直接追加写 App Group 共享目录；若全能签重签未注入 App Group，则自动回退 Keychain 共享与可选 HTTP 上报端点。隧道不配置任何路由与 DNS，不影响正常上网；启用前必须先关闭圈×的 VPN，因为 iOS 只允许一条企业 VPN 隧道。配置经 providerConfiguration + 共享目录 + Keychain 三重下发。目标网址默认附加 __crossapp_probe 参数，便于在目标站访问日志中核对。")
                         .font(.footnote)
@@ -43,14 +43,15 @@ struct ContentView: View {
             logEndpointText = p.logEndpoint
             attachProbeParams = p.attachProbeParams
             startNow = p.startNow
-            if let s = p.startAt {
-                startDate = s > Date() ? s : (Calendar.current.nextDate(
-                    after: Date(),
-                    matching: Calendar.current.dateComponents([.hour, .minute], from: s),
-                    matchingPolicy: .nextTime
-                ) ?? Date().addingTimeInterval(60))
-            }
+            if let s = p.startAt { startDate = nextOccurrence(of: Date(timeIntervalSince1970: s)) }
         }
+    }
+
+    /// 只取用户选的「时:分」，始终对齐到最近一次到达该时刻（今天未过则今天，已过则明天）
+    private func nextOccurrence(of date: Date) -> Date {
+        let comps = Calendar.current.dateComponents([.hour, .minute], from: date)
+        return Calendar.current.nextDate(after: Date(), matching: comps, matchingPolicy: .nextTime)
+            ?? Date().addingTimeInterval(60)
     }
 
     private func header() -> some View {
@@ -60,7 +61,7 @@ struct ContentView: View {
             Text("VPN 隧道扩展 · 共享日志 / Keychain · 探针参数")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            Text("Build 8 · AppGroup group.c24165f29e30909e.1~5")
+            Text("Build 9 · AppGroup group.c24165f29e30909e.1~5")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
         }
@@ -162,7 +163,7 @@ struct ContentView: View {
                         interval: Int(intervalText) ?? 30,
                         count: Int(countText) ?? 3,
                         startNow: startNow,
-                        startAt: startNow ? nil : startDate,
+                        startAt: startNow ? nil : nextOccurrence(of: startDate),
                         logEndpoint: logEndpointText,
                         attachProbeParams: attachProbeParams
                     )

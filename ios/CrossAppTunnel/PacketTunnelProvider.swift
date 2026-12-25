@@ -81,8 +81,16 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         cfgSession.timeoutIntervalForRequest = 10
         session = URLSession(configuration: cfgSession)
 
-        let startText = cfg.startAt.map { store.timeString(Date(timeIntervalSince1970: $0)) } ?? "立即"
         let wait = cfg.startAt.map { max(0, $0 - Date().timeIntervalSince1970) } ?? 0
+        let startText: String
+        if let s = cfg.startAt {
+            let d = Date(timeIntervalSince1970: s)
+            let days = Calendar.current.dateComponents([.day], from: Date(), to: d).day ?? 0
+            let dayTag = days <= 0 ? "今天" : (days == 1 ? "明天" : "\(days)天后")
+            startText = "\(store.timeString(d))（\(dayTag)）"
+        } else {
+            startText = "立即"
+        }
         store.appendLine("Tunnel", "LIFE",
                          "启动定时 | 开始 \(startText) | 首次等待 \(Int(wait)) 秒 | 每 \(interval) 秒 | 共 \(total) 次 | GCD 调度 | \(targetURL)")
         scheduleNext(delay: wait)

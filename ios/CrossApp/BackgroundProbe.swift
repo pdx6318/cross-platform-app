@@ -61,7 +61,7 @@ final class BackgroundProbe: NSObject {
         store.appendLine("主App", "SHARE", "日志通道 \(channelDescription)")
         store.appendLine("主App", "SHARE", "App Group 探测: \(store.groupProbeDiagnostics())")
         store.appendLine("主App", "SHARE", store.signingDiagnostics())
-        store.appendLine("主App", "SHARE", "扩展 Bundle ID: \(tunnelBundleID) | Build 8 (AppGroup 30909e, GCD 定时)")
+        store.appendLine("主App", "SHARE", "扩展 Bundle ID: \(tunnelBundleID) | Build 9 (AppGroup 30909e + NSFileCoordinator)")
     }
 
     private func detectGap() -> String {
@@ -294,6 +294,8 @@ final class BackgroundProbe: NSObject {
 
     func clearLog() { store.clearLog() }
     func fullLogText() -> String { store.fullLogText() }
-    func recentLines(tags: [String]?, limit: Int = 20) -> [String] { store.recentLines(tags: tags, limit: limit) }
+    func recentLines(tags: [String]? = nil, sources: [String]? = nil, limit: Int = 20) -> [String] {
+        store.recentLines(tags: tags, sources: sources, limit: limit)
+    }
     func timeString(_ date: Date) -> String { store.timeString(date) }
 }

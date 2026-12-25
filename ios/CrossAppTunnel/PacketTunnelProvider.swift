@@ -18,10 +18,13 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private var config = ProbeConfig()
 
     override func startTunnel(options: [String : NSObject]?, completionHandler: @escaping (Error?) -> Void) {
-        // 不配置任何路由与 DNS，不接管、不修改正常上网流量
+        // 入口即写共享日志：即使后续隧道建立失败，也能确认扩展进程被系统拉起
+        store.appendLine("Tunnel", "BOOT", "startTunnel 入口 | PID \(getpid()) | AppGroup \(store.isGroupAvailable ? "可写" : "不可用")")
+
+        // 只覆盖隧道自身网段，不接管公网流量、不设 DNS
         let settings = NEPacketTunnelNetworkSettings(tunnelRemoteAddress: "127.0.0.1")
         let ipv4 = NEIPv4Settings(addresses: ["10.8.0.2"], subnetMasks: ["255.255.255.0"])
-        ipv4.includedRoutes = []
+        ipv4.includedRoutes = [NEIPv4Route(destinationAddress: "10.8.0.0", subnetMask: "255.255.255.252")]
         settings.ipv4Settings = ipv4
         settings.mtu = 1500
 

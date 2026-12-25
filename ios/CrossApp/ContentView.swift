@@ -60,7 +60,7 @@ struct ContentView: View {
             Text("VPN 隧道扩展 · 共享日志 / Keychain · 探针参数")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            Text("Build 6 · AppGroup group.c24165f29e30909e.1~5")
+            Text("Build 7 · AppGroup group.c24165f29e30909e.1~5")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
         }
@@ -185,6 +185,9 @@ struct ContentView: View {
 
             HStack(spacing: 8) {
                 Button("拉取远端日志") { probe.refreshRemoteLogs() }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                Button("重置 VPN 配置", role: .destructive) { probe.resetTunnelConfig() }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                 if showCopied {

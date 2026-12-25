@@ -61,7 +61,7 @@ final class BackgroundProbe: NSObject {
         store.appendLine("主App", "SHARE", "日志通道 \(channelDescription)")
         store.appendLine("主App", "SHARE", "App Group 探测: \(store.groupProbeDiagnostics())")
         store.appendLine("主App", "SHARE", store.signingDiagnostics())
-        store.appendLine("主App", "SHARE", "扩展 Bundle ID: \(tunnelBundleID) | Build 6 (AppGroup 30909e)")
+        store.appendLine("主App", "SHARE", "扩展 Bundle ID: \(tunnelBundleID) | Build 7 (AppGroup 30909e)")
     }
 
     private func detectGap() -> String {
@@ -145,7 +145,7 @@ final class BackgroundProbe: NSObject {
         mgr.localizedDescription = "CrossApp 后台定时"
         mgr.isEnabled = true
 
-        store.appendLine("主App", "LIFE", "正在启用后台常驻（隧道扩展 \(tunnelBundleID)）")
+        store.appendLine("主App", "LIFE", "正在启用后台常驻（隧道扩展 \(tunnelBundleID) | 旧状态 enabled=\(mgr.isEnabled) status=\(mgr.connection.status.rawValue)）")
         mgr.saveToPreferences { [weak self] saveError in
             guard let self = self else { return }
             if let saveError = saveError {
@@ -188,6 +188,26 @@ final class BackgroundProbe: NSObject {
     func stopTunnel() {
         manager?.connection.stopVPNTunnel()
         store.appendLine("主App", "LIFE", "已请求停止后台常驻")
+    }
+
+    /// 删除卡死的 VPN 配置（例如 enabled=true 但 status=1 长期连不上）
+    func resetTunnelConfig() {
+        guard let mgr = manager else {
+            store.appendLine("主App", "LIFE", "没有可重置的 VPN 配置")
+            return
+        }
+        mgr.connection.stopVPNTunnel()
+        mgr.removeFromPreferences { [weak self] error in
+            guard let self = self else { return }
+            if let error = error {
+                self.store.appendLine("主App", "ERR", "删除 VPN 配置失败 | \(error.localizedDescription)")
+            } else {
+                self.manager = NETunnelProviderManager()
+                self.vpnStatus = .invalid
+                self.tunnelError = ""
+                self.store.appendLine("主App", "LIFE", "已删除旧 VPN 配置，请重新点「保存并启用后台常驻」")
+            }
+        }
     }
 
     @objc private func vpnStatusChanged() {

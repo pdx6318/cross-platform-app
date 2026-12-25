@@ -9,12 +9,12 @@ import UserNotifications
 final class BackgroundProbe: NSObject, CLLocationManagerDelegate {
     static let shared = BackgroundProbe()
 
-    private enum Tag {
-        static let boot = "BOOT"
-        static let life = "LIFE"
-        static let heart = "HEART"
-        static let task = "TASK"
-        static let error = "ERR"
+    private enum Tag: String {
+        case boot = "BOOT"
+        case life = "LIFE"
+        case heart = "HEART"
+        case task = "TASK"
+        case error = "ERR"
     }
 
     private let targetURL = URL(string: "https://www.baidu.com")!
@@ -326,8 +326,8 @@ final class BackgroundProbe: NSObject, CLLocationManagerDelegate {
 
     // MARK: - 日志与启动信息
 
-    private func appendLine(_ tag: String, _ message: String) {
-        let line = "\(timeString(Date())) | \(stateText()) | [\(tag)] | \(message)"
+    private func appendLine(_ tag: Tag, _ message: String) {
+        let line = "\(timeString(Date())) | \(stateText()) | [\(tag.rawValue)] | \(message)"
         logLock.lock()
         defer { logLock.unlock() }
         if let handle = try? FileHandle(forWritingTo: logURL) {

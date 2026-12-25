@@ -6,7 +6,7 @@ final class ProbeStore {
     static let groupID = "group.com.example.crossapp"
     static let shared = ProbeStore()
 
-    private let defaults = UserDefaults(suiteName: groupID) ?? .standard
+    private let defaults = UserDefaults(suiteName: ProbeStore.groupID) ?? .standard
     private let lock = NSLock()
 
     private var logURL: URL? {

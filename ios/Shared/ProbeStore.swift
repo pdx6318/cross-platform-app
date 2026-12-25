@@ -121,24 +121,32 @@ final class ProbeStore {
         return "\(kc) · \(ag)"
     }
 
-    /// 读取当前进程真实签名里的 entitlements，用于定位全能签重签是否注入了 App Group / 网络扩展权限
+    /// 从 embedded.mobileprovision 读取真实签名 entitlements，定位全能签是否注入 App Group / 网络扩展权限
     func signingDiagnostics() -> String {
-        var code: SecCode?
-        guard SecCodeCopySelf([] , &code) == errSecSuccess, let c = code else {
-            return "签名信息不可读"
+        let bid = Bundle.main.bundleIdentifier ?? "?"
+        guard let provURL = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
+              let data = try? Data(contentsOf: provURL),
+              let text = String(data: data, encoding: .isoLatin1) else {
+            return "签名: bundleID=\(bid) | embedded.mobileprovision 不可读"
         }
-        var info: CFDictionary?
-        let status = SecCodeCopySigningInformation(c, [], &info)
-        guard status == errSecSuccess,
-              let dict = info as? [String: Any],
-              let ent = dict[kSecCodeInfoEntitlementsDict as String] as? [String: Any] else {
-            return "签名 entitlements 不可读(status \(status))"
+        func arrayStrings(forKey key: String) -> [String] {
+            guard let range = text.range(of: "<key>\(key)</key>") else { return [] }
+            let tail = String(text[range.upperBound...])
+            guard let a = tail.range(of: "<array>"), let b = tail.range(of: "</array>") else { return [] }
+            return String(tail[a.upperBound..<b.lowerBound])
+                .components(separatedBy: "<string>").dropFirst()
+                .compactMap { $0.components(separatedBy: "</string>").first }
         }
-        let groups = ent["com.apple.security.application-groups"] as? [String] ?? []
-        let ne = ent["com.apple.developer.networking.networkextension"] as? [String] ?? []
-        let team = ent["com.apple.developer.team-identifier"] as? String ?? "?"
-        let appID = ent["application-identifier"] as? String ?? "?"
-        return "签名: team=\(team) appID=\(appID) NE=[\(ne.joined(separator: ","))] AppGroup=[\(groups.joined(separator: ","))]"
+        func stringValue(forKey key: String) -> String? {
+            guard let range = text.range(of: "<key>\(key)</key>") else { return nil }
+            let tail = String(text[range.upperBound...])
+            guard tail.hasPrefix("<string>") else { return nil }
+            return tail.dropFirst("<string>".count).components(separatedBy: "</string>").first
+        }
+        let groups = arrayStrings(forKey: "com.apple.security.application-groups")
+        let ne = arrayStrings(forKey: "com.apple.developer.networking.networkextension")
+        let team = stringValue(forKey: "com.apple.developer.team-identifier") ?? "?"
+        return "签名: bundleID=\(bid) team=\(team) NE=[\(ne.joined(separator: ","))] AppGroup=[\(groups.joined(separator: ","))]"
     }
 
     /// App Group 逐个探测详情，便于确认是「未注入 entitlements」还是「容器不可写」
@@ -150,7 +158,7 @@ final class ProbeStore {
             }
             let probe = url.appendingPathComponent(".group-diag-\(getpid())")
             do {
-                try "ok".write(to: probe, options: .atomic, encoding: .utf8)
+                try "ok".write(to: probe, atomically: true, encoding: .utf8)
                 try? fm.removeItem(at: probe)
                 return "\(id):可写"
             } catch {

@@ -2,6 +2,9 @@ import SwiftUI
 import UIKit
 
 struct ContentView: View {
+    @State private var urlText = ""
+    @State private var planHour = 12
+    @State private var planMinute = 0
     @State private var showCopied = false
 
     var body: some View {
@@ -18,32 +21,36 @@ struct ContentView: View {
 
                     Divider()
 
-                    logSection(title: "网络任务日志（GET https://www.baidu.com）",
-                               lines: probe.recentLines(tag: "TASK", limit: 10),
-                               tag: "TASK")
+                    logSection(title: "访问日志（[TASK] 自动 / [MANUAL] 手动 / [PLAN] 计划）",
+                               lines: probe.recentLines(tags: ["TASK", "MANUAL", "PLAN"], limit: 14))
                     logSection(title: "心跳日志（每 15 秒）",
-                               lines: probe.recentLines(tag: "HEART", limit: 6),
-                               tag: "HEART")
+                               lines: probe.recentLines(tags: ["HEART"], limit: 6))
                     logSection(title: "启动 / 生命周期 / 错误",
-                               lines: probe.recentLines(tags: ["BOOT", "LIFE", "ERR"], limit: 8),
-                               tag: nil)
+                               lines: probe.recentLines(tags: ["BOOT", "LIFE", "ERR"], limit: 10))
 
                     Divider()
 
-                    Text("测试步骤：允许通知与「始终定位」→ 前台等 1 分钟确认 [TASK] 成功 → 上划关闭 App → 等 1～2 分钟看是否继续收到 [TASK] 通知 → 重开看「网络任务日志」时间是否推进、PID 是否变化。PID 不变说明进程没被杀，PID 变化说明被系统重启过。")
+                    Text("验证方法：① 填你要访问的目标网址并保存；② 设一个计划访问时间（或到点自己点「手动访问一次」）；③ 上划关闭本 App；④ 到点后重开，看「访问日志」里那个时间点有没有 [PLAN]/[MANUAL] 记录，并看 [BOOT] 的「距上次心跳」空白判定。若空白期无日志，说明进程已被系统终止。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
                 .padding()
             }
         }
+        .onAppear {
+            urlText = BackgroundProbe.shared.targetURLString
+            if let p = BackgroundProbe.shared.planTime {
+                planHour = p.hour
+                planMinute = p.minute
+            }
+        }
     }
 
     private func header(_ probe: BackgroundProbe) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("后台保活探测 · 定时访问百度")
+            Text("后台定时访问 · 日志探测")
                 .font(.title2.bold())
-            Text("静音音频 + 持续定位 + 后台任务 | 每 15 秒心跳 + 每 \(Int(probe.taskInterval)) 秒访问百度")
+            Text("静音音频 + 持续定位 + 后台任务 | 每 15 秒心跳 + 每 \(Int(probe.taskInterval)) 秒自动访问")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -52,11 +59,14 @@ struct ContentView: View {
     private func statusCard(_ probe: BackgroundProbe) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             row("当前时间", probe.timeString(Date()))
-            row("进程状态", "\(probe.isBackgroundActive ? "后台" : "前台") · PID \(probe.pid) · 启动 #\(probe.launchCount)")
+            row("进程", "\(probe.isBackgroundActive ? "后台" : "前台") · PID \(probe.pid) · 启动 #\(probe.launchCount)")
+            row("空白判定", probe.lastGapDescription)
             row("最近心跳", "\(probe.timeString(probe.lastHeartbeat)) · 共 \(probe.heartbeatCount) 次")
-            row("网络任务", "共 \(probe.taskCount) 次 · 成功 \(probe.taskSuccessCount) · 失败 \(probe.taskFailCount)")
+            row("访问统计", "共 \(probe.taskCount) 次 · 成功 \(probe.taskSuccessCount) · 失败 \(probe.taskFailCount)")
             row("最近结果", probe.lastTaskResult)
-            row("最近任务时间", probe.lastTaskAt.map { probe.timeString($0) } ?? "尚未执行")
+            if let plan = probe.planTime {
+                row("计划访问", String(format: "%02d:%02d（每天，需进程存活）", plan.hour, plan.minute))
+            }
         }
         .padding(12)
         .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
@@ -64,9 +74,55 @@ struct ContentView: View {
 
     private func controls(_ probe: BackgroundProbe) -> some View {
         VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("目标网址").font(.caption).foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    TextField("https://www.baidu.com", text: $urlText)
+                        .textFieldStyle(.roundedBorder)
+                        .textInputAutocapitalization(.never)
+                        .keyboardType(.URL)
+                        .autocorrectionDisabled()
+                    Button("保存") { probe.targetURLString = urlText }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("计划访问时间（到点自动访问一次，日志 [PLAN]）")
+                    .font(.caption).foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    Picker("时", selection: $planHour) {
+                        ForEach(0..<24, id: \.self) { Text(String(format: "%02d", $0)).tag($0) }
+                    }
+                    .pickerStyle(.menu)
+                    Text(":").foregroundStyle(.secondary)
+                    Picker("分", selection: $planMinute) {
+                        ForEach(0..<60, id: \.self) { Text(String(format: "%02d", $0)).tag($0) }
+                    }
+                    .pickerStyle(.menu)
+                    Button("设定") { probe.setPlan(hour: planHour, minute: planMinute) }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    if probe.planTime != nil {
+                        Button("取消", role: .destructive) { probe.clearPlan() }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                    }
+                }
+            }
+
             HStack(spacing: 8) {
-                Text("访问间隔").font(.caption).foregroundStyle(.secondary)
-                Picker("访问间隔", selection: Binding(
+                Button("手动访问一次 [MANUAL]") { probe.manualAccess() }
+                Button("通知权限") { probe.requestNotificationAuthorization() }
+                Button("测试通知") { probe.sendTestNotification() }
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+
+            HStack(spacing: 8) {
+                Text("自动间隔").font(.caption).foregroundStyle(.secondary)
+                Picker("自动间隔", selection: Binding(
                     get: { Int(probe.taskInterval) },
                     set: { probe.taskInterval = TimeInterval($0) }
                 )) {
@@ -76,14 +132,6 @@ struct ContentView: View {
                 }
                 .pickerStyle(.segmented)
             }
-
-            HStack(spacing: 8) {
-                Button("立即访问百度") { probe.runTaskNow() }
-                Button("通知权限") { probe.requestNotificationAuthorization() }
-                Button("测试通知") { probe.sendTestNotification() }
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.small)
 
             HStack(spacing: 8) {
                 Button("复制完整日志") {
@@ -100,7 +148,7 @@ struct ContentView: View {
         }
     }
 
-    private func logSection(title: String, lines: [String], tag: String?) -> some View {
+    private func logSection(title: String, lines: [String]) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title).font(.headline)
             if lines.isEmpty {
@@ -109,7 +157,7 @@ struct ContentView: View {
                 ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                     Text(line)
                         .font(.caption2.monospaced())
-                        .foregroundStyle(color(for: line, tag: tag))
+                        .foregroundStyle(color(for: line))
                         .textSelection(.enabled)
                 }
             }
@@ -119,16 +167,17 @@ struct ContentView: View {
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
     }
 
-    private func color(for line: String, tag: String?) -> Color {
-        if line.contains("[ERR]") || line.contains("失败") { return .red }
-        if tag == "TASK" || line.contains("[TASK]") { return .green }
-        if tag == "HEART" || line.contains("[HEART]") { return .blue }
+    private func color(for line: String) -> Color {
+        if line.contains("[ERR]") || line.contains("失败") || line.contains("进程已终止") { return .red }
+        if line.contains("[MANUAL]") || line.contains("[PLAN]") { return .orange }
+        if line.contains("[TASK]") { return .green }
+        if line.contains("[HEART]") { return .blue }
         return .secondary
     }
 
     private func row(_ label: String, _ value: String) -> some View {
         HStack(alignment: .top) {
-            Text(label).foregroundStyle(.secondary).frame(width: 92, alignment: .leading)
+            Text(label).foregroundStyle(.secondary).frame(width: 86, alignment: .leading)
             Spacer()
             Text(value).fontWeight(.medium).multilineTextAlignment(.trailing)
         }

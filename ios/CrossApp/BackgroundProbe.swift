@@ -4,8 +4,9 @@ import Foundation
 import UIKit
 import UserNotifications
 
-/// 后台保活探测：静音音频 + 持续定位 + 后台任务 + 定时心跳 + 定时访问百度
-/// 日志格式：HH:mm:ss | 前台/后台 | [TAG] | 内容（含 PID，便于判断是否被系统重启）
+/// 后台保活探测：静音音频 + 持续定位 + 后台任务 + 定时心跳 + 手动/计划访问网址
+/// 日志格式：HH:mm:ss | 前台/后台 | [TAG] | 内容
+/// 关键判定：进程被划掉后不会有任何日志；重开时 [BOOT] 会计算「距上次心跳的空白时长」
 final class BackgroundProbe: NSObject, CLLocationManagerDelegate {
     static let shared = BackgroundProbe()
 
@@ -14,10 +15,11 @@ final class BackgroundProbe: NSObject, CLLocationManagerDelegate {
         case life = "LIFE"
         case heart = "HEART"
         case task = "TASK"
+        case manual = "MANUAL"
+        case plan = "PLAN"
         case error = "ERR"
     }
 
-    private let targetURL = URL(string: "https://www.baidu.com")!
     private let heartbeatInterval: TimeInterval = 15
     private let logLock = NSLock()
 
@@ -25,13 +27,21 @@ final class BackgroundProbe: NSObject, CLLocationManagerDelegate {
     private let locationManager = CLLocationManager()
     private var heartbeatTimer: Timer?
     private var taskTimer: Timer?
+    private var planTimer: Timer?
     private var bgTask: UIBackgroundTaskIdentifier = .invalid
-    private var activeRequestTasks: [UIBackgroundTaskIdentifier] = []
 
     private let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
     private var logURL: URL { docs.appendingPathComponent("probe.log") }
     private var launchURL: URL { docs.appendingPathComponent("launch.log") }
+
+    private let urlKey = "probe.targetURL"
     private let intervalKey = "probe.taskInterval"
+    private let lastBeatKey = "probe.lastBeatAt"
+    private let planHourKey = "probe.planHour"
+    private let planMinuteKey = "probe.planMinute"
+    private let planDoneKey = "probe.planDoneDate"
+
+    let pid = getpid()
 
     private(set) var lastHeartbeat: Date = Date()
     private(set) var heartbeatCount: Int = 0
@@ -42,9 +52,26 @@ final class BackgroundProbe: NSObject, CLLocationManagerDelegate {
     private(set) var lastTaskResult: String = "尚未执行"
     private(set) var launchCount: Int = 0
     private(set) var isBackgroundActive: Bool = false
-    let pid = getpid()
+    private(set) var lastGapDescription: String = "—"
 
-    /// 定时访问百度的间隔（秒），默认 30 秒，可切换 15 / 30 / 60
+    /// 目标网址（可编辑）
+    var targetURLString: String {
+        get {
+            let s = UserDefaults.standard.string(forKey: urlKey) ?? ""
+            return s.isEmpty ? "https://www.baidu.com" : s
+        }
+        set {
+            let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            UserDefaults.standard.set(trimmed, forKey: urlKey)
+            appendLine(.life, "目标网址改为 \(targetURLString)")
+        }
+    }
+
+    private var targetURL: URL? {
+        URL(string: targetURLString)
+    }
+
+    /// 自动访问间隔（秒），默认 30 秒
     var taskInterval: TimeInterval {
         get {
             let v = UserDefaults.standard.double(forKey: intervalKey)
@@ -54,8 +81,15 @@ final class BackgroundProbe: NSObject, CLLocationManagerDelegate {
             guard [15, 30, 60].contains(newValue) else { return }
             UserDefaults.standard.set(newValue, forKey: intervalKey)
             scheduleTaskTimer()
-            appendLine(.life, "网络任务间隔调整为 \(Int(newValue)) 秒")
+            appendLine(.life, "自动访问间隔调整为 \(Int(newValue)) 秒")
         }
+    }
+
+    /// 计划访问时间点（小时、分钟），nil 表示未设置
+    var planTime: (hour: Int, minute: Int)? {
+        let d = UserDefaults.standard
+        guard d.object(forKey: planHourKey) != nil else { return nil }
+        return (d.integer(forKey: planHourKey), d.integer(forKey: planMinuteKey))
     }
 
     override init() {
@@ -73,6 +107,7 @@ final class BackgroundProbe: NSObject, CLLocationManagerDelegate {
         startLocation()
         startHeartbeat()
         scheduleTaskTimer()
+        startPlanWatcher()
     }
 
     func requestNotificationAuthorization() {
@@ -86,9 +121,24 @@ final class BackgroundProbe: NSObject, CLLocationManagerDelegate {
         appendLine(.life, "手动测试通知已发送")
     }
 
-    /// 手动立刻访问一次百度
-    func runTaskNow() {
-        performNetworkTask()
+    /// 手动点一次：访问目标网址，日志标记 [MANUAL]
+    func manualAccess() {
+        performNetworkTask(tag: .manual)
+    }
+
+    /// 设置计划访问时间点（到点访问一次目标网址，日志标记 [PLAN]；需 App 进程存活）
+    func setPlan(hour: Int, minute: Int) {
+        UserDefaults.standard.set(hour, forKey: planHourKey)
+        UserDefaults.standard.set(minute, forKey: planMinuteKey)
+        UserDefaults.standard.removeObject(forKey: planDoneKey)
+        appendLine(.life, "计划访问时间设为 \(String(format: "%02d:%02d", hour, minute))（需进程存活）")
+    }
+
+    func clearPlan() {
+        UserDefaults.standard.removeObject(forKey: planHourKey)
+        UserDefaults.standard.removeObject(forKey: planMinuteKey)
+        UserDefaults.standard.removeObject(forKey: planDoneKey)
+        appendLine(.life, "已取消计划访问时间")
     }
 
     func clearLog() {
@@ -105,12 +155,6 @@ final class BackgroundProbe: NSObject, CLLocationManagerDelegate {
     }
 
     /// 按标签过滤日志，返回最近 limit 条（时间正序，便于阅读）
-    func recentLines(tag: String? = nil, limit: Int = 12) -> [String] {
-        guard let tag = tag else { return recentLines(tags: nil, limit: limit) }
-        return recentLines(tags: [tag], limit: limit)
-    }
-
-    /// 按多个标签过滤日志，返回最近 limit 条（时间正序）
     func recentLines(tags: [String]?, limit: Int = 12) -> [String] {
         let text = fullLogText()
         var lines = text.split(separator: "\n").map(String.init)
@@ -148,7 +192,6 @@ final class BackgroundProbe: NSObject, CLLocationManagerDelegate {
         }
     }
 
-    /// 生成 1 秒 44.1kHz 16bit 单声道静音 WAV，避免额外资源文件依赖
     private func makeSilenceWAV() -> Data {
         let sampleRate: UInt32 = 44100
         let dataSize: UInt32 = sampleRate * 2
@@ -243,38 +286,69 @@ final class BackgroundProbe: NSObject, CLLocationManagerDelegate {
 
     private func beat() {
         lastHeartbeat = Date()
+        UserDefaults.standard.set(lastHeartbeat.timeIntervalSince1970, forKey: lastBeatKey)
         heartbeatCount += 1
         appendLine(.heart, "心跳 #\(heartbeatCount) 正常")
         notify(title: "[HEART] 心跳 #\(heartbeatCount)",
                body: "\(stateText()) · \(timeString(lastHeartbeat)) · PID \(pid)")
     }
 
-    // MARK: - 到点访问百度
+    // MARK: - 自动定时访问（每 30 秒）
 
     private func scheduleTaskTimer() {
         taskTimer?.invalidate()
         let interval = taskInterval
         taskTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
-            self?.performNetworkTask()
+            self?.performNetworkTask(tag: .task)
         }
-        appendLine(.life, "定时网络任务已启动，每 \(Int(interval)) 秒访问 \(targetURL.absoluteString)")
+        appendLine(.life, "自动访问已启动，每 \(Int(interval)) 秒访问 \(targetURLString)")
     }
 
-    private func performNetworkTask() {
+    // MARK: - 计划时间点访问（HH:mm）
+
+    private func startPlanWatcher() {
+        planTimer?.invalidate()
+        planTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            self?.checkPlan()
+        }
+    }
+
+    private func checkPlan() {
+        guard let plan = planTime else { return }
+        let now = Date()
+        let cal = Calendar.current
+        let comp = cal.dateComponents([.year, .month, .day], from: now)
+        let todayKey = String(format: "%04d-%02d-%02d", comp.year ?? 0, comp.month ?? 0, comp.day ?? 0)
+        guard UserDefaults.standard.string(forKey: planDoneKey) != todayKey else { return }
+        guard let fireDate = cal.date(from: DateComponents(
+            year: comp.year, month: comp.month, day: comp.day,
+            hour: plan.hour, minute: plan.minute, second: 0
+        )), now >= fireDate else { return }
+        UserDefaults.standard.set(todayKey, forKey: planDoneKey)
+        let planned = String(format: "%02d:%02d", plan.hour, plan.minute)
+        appendLine(.life, "到达计划时间 \(planned)，触发 [PLAN] 访问")
+        performNetworkTask(tag: .plan)
+    }
+
+    // MARK: - 统一网络访问执行
+
+    private func performNetworkTask(tag: Tag) {
+        guard let url = targetURL else {
+            appendLine(.error, "\(tag.rawValue) 网址无效: \(targetURLString)")
+            return
+        }
         taskCount += 1
         let seq = taskCount
         let started = Date()
         let state = stateText()
-        appendLine(.task, "任务 #\(seq) 开始 | GET \(targetURL.absoluteString)")
+        appendLine(tag, "任务 #\(seq) 开始 | GET \(url.absoluteString)")
 
-        // 用临时后台任务包裹网络请求，降低后台被挂起导致中断的概率
         var guardTask: UIBackgroundTaskIdentifier = .invalid
         guardTask = UIApplication.shared.beginBackgroundTask(withName: "ProbeNetworkTask") { [weak self] in
             self?.finishGuardTask(guardTask)
         }
-        activeRequestTasks.append(guardTask)
 
-        var req = URLRequest(url: targetURL, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 10)
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 10)
         req.httpMethod = "GET"
         let config = URLSessionConfiguration.ephemeral
         config.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
@@ -283,24 +357,23 @@ final class BackgroundProbe: NSObject, CLLocationManagerDelegate {
 
         let task = session.dataTask(with: req) { [weak self] data, response, error in
             guard let self = self else { return }
-            let elapsed = Date().timeIntervalSince(started)
-            let ms = Int(elapsed * 1000)
+            let ms = Int(Date().timeIntervalSince(started) * 1000)
             let httpCode = (response as? HTTPURLResponse)?.statusCode
             let bytes = data?.count ?? 0
 
-            var result: String
+            let result: String
             if let error = error {
                 self.taskFailCount += 1
                 result = "失败 | \(error.localizedDescription) | \(ms)ms"
-                self.appendLine(.task, "任务 #\(seq) 失败 | \(state) | \(error.localizedDescription) | \(ms)ms")
+                self.appendLine(tag, "任务 #\(seq) 失败 | \(state) | \(error.localizedDescription) | \(ms)ms")
             } else {
                 self.taskSuccessCount += 1
                 result = "HTTP \(httpCode ?? -1) | \(bytes)B | \(ms)ms"
-                self.appendLine(.task, "任务 #\(seq) 完成 | \(state) | HTTP \(httpCode ?? -1) | \(bytes)B | \(ms)ms")
+                self.appendLine(tag, "任务 #\(seq) 完成 | \(state) | HTTP \(httpCode ?? -1) | \(bytes)B | \(ms)ms")
             }
             self.lastTaskAt = Date()
-            self.lastTaskResult = "\(state) · 任务 #\(seq) · \(result)"
-            self.notify(title: "[TASK] 百度访问 #\(seq)",
+            self.lastTaskResult = "\(state) · [\(tag.rawValue)] #\(seq) · \(result)"
+            self.notify(title: "[\(tag.rawValue)] 访问 #\(seq)",
                         body: "\(state) · \(result) · \(self.timeString(Date())) · PID \(self.pid)")
             self.finishGuardTask(guardTask)
             session.finishTasksAndInvalidate()
@@ -310,7 +383,6 @@ final class BackgroundProbe: NSObject, CLLocationManagerDelegate {
 
     private func finishGuardTask(_ identifier: UIBackgroundTaskIdentifier) {
         guard identifier != .invalid else { return }
-        activeRequestTasks.removeAll { $0 == identifier }
         UIApplication.shared.endBackgroundTask(identifier)
     }
 
@@ -346,6 +418,17 @@ final class BackgroundProbe: NSObject, CLLocationManagerDelegate {
             launchCount = 1
         }
         try? "\(launchCount)\n".write(to: launchURL, atomically: true, encoding: .utf8)
-        appendLine(.boot, "进程启动 #\(launchCount) | PID \(pid) | \(UIDevice.current.systemVersion)")
+
+        var gapText = "首次安装"
+        if let lastBeat = UserDefaults.standard.object(forKey: lastBeatKey) as? Double {
+            let gap = Date().timeIntervalSince(Date(timeIntervalSince1970: lastBeat))
+            if gap > 20 {
+                gapText = "距上次心跳 \(Int(gap)) 秒（空白期无日志 → 进程已终止）"
+            } else {
+                gapText = "距上次心跳 \(Int(gap)) 秒（进程连续存活）"
+            }
+        }
+        lastGapDescription = gapText
+        appendLine(.boot, "进程启动 #\(launchCount) | PID \(pid) | \(gapText)")
     }
 }

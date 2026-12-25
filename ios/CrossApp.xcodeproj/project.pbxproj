@@ -10,7 +10,34 @@
 		A10000000000000000000001 /* CrossAppApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000001 /* CrossAppApp.swift */; };
 		A10000000000000000000002 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000002 /* ContentView.swift */; };
 		A10000000000000000000003 /* BackgroundProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000005 /* BackgroundProbe.swift */; };
+		A10000000000000000000004 /* ProbeStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000006 /* ProbeStore.swift */; };
+		A10000000000000000000005 /* PacketTunnelProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000008 /* PacketTunnelProvider.swift */; };
+		A10000000000000000000006 /* ProbeStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000006 /* ProbeStore.swift */; };
+		A10000000000000000000007 /* CrossAppTunnel.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = A20000000000000000000007 /* CrossAppTunnel.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		A90000000000000000000001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A50000000000000000000002 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A50000000000000000000003;
+			remoteInfo = CrossAppTunnel;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		A70000000000000000000005 /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				A10000000000000000000007 /* CrossAppTunnel.appex in Embed App Extensions */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		A20000000000000000000001 /* CrossAppApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CrossAppApp.swift; sourceTree = "<group>"; };
@@ -18,10 +45,23 @@
 		A20000000000000000000003 /* CrossApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = CrossApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A20000000000000000000004 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A20000000000000000000005 /* BackgroundProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundProbe.swift; sourceTree = "<group>"; };
+		A20000000000000000000006 /* ProbeStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProbeStore.swift; sourceTree = "<group>"; };
+		A20000000000000000000007 /* CrossAppTunnel.appex */ = {isa = PBXFileReference; explicitFileType = wrapper.app-extension; includeInIndex = 0; path = CrossAppTunnel.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		A20000000000000000000008 /* PacketTunnelProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PacketTunnelProvider.swift; sourceTree = "<group>"; };
+		A20000000000000000000009 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		A2000000000000000000000A /* CrossApp.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = CrossApp.entitlements; sourceTree = "<group>"; };
+		A2000000000000000000000B /* CrossAppTunnel.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = CrossAppTunnel.entitlements; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		A30000000000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A30000000000000000000002 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -35,6 +75,8 @@
 			isa = PBXGroup;
 			children = (
 				A40000000000000000000002 /* CrossApp */,
+				A40000000000000000000004 /* Shared */,
+				A40000000000000000000005 /* CrossAppTunnel */,
 				A40000000000000000000003 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -46,6 +88,7 @@
 				A20000000000000000000002 /* ContentView.swift */,
 				A20000000000000000000004 /* Info.plist */,
 				A20000000000000000000005 /* BackgroundProbe.swift */,
+				A2000000000000000000000A /* CrossApp.entitlements */,
 			);
 			path = CrossApp;
 			sourceTree = "<group>";
@@ -54,8 +97,27 @@
 			isa = PBXGroup;
 			children = (
 				A20000000000000000000003 /* CrossApp.app */,
+				A20000000000000000000007 /* CrossAppTunnel.appex */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		A40000000000000000000004 /* Shared */ = {
+			isa = PBXGroup;
+			children = (
+				A20000000000000000000006 /* ProbeStore.swift */,
+			);
+			path = Shared;
+			sourceTree = "<group>";
+		};
+		A40000000000000000000005 /* CrossAppTunnel */ = {
+			isa = PBXGroup;
+			children = (
+				A20000000000000000000008 /* PacketTunnelProvider.swift */,
+				A20000000000000000000009 /* Info.plist */,
+				A2000000000000000000000B /* CrossAppTunnel.entitlements */,
+			);
+			path = CrossAppTunnel;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -68,15 +130,34 @@
 				A70000000000000000000001 /* Sources */,
 				A30000000000000000000001 /* Frameworks */,
 				A70000000000000000000002 /* Resources */,
+				A70000000000000000000005 /* Embed App Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				A50000000000000000000004 /* PBXTargetDependency */,
 			);
 			name = CrossApp;
 			productName = CrossApp;
 			productReference = A20000000000000000000003 /* CrossApp.app */;
 			productType = "com.apple.product-type.application";
+		};
+		A50000000000000000000003 /* CrossAppTunnel */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A60000000000000000000003 /* Build configuration list for PBXNativeTarget "CrossAppTunnel" */;
+			buildPhases = (
+				A70000000000000000000003 /* Sources */,
+				A30000000000000000000002 /* Frameworks */,
+				A70000000000000000000004 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = CrossAppTunnel;
+			productName = CrossAppTunnel;
+			productReference = A20000000000000000000007 /* CrossAppTunnel.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -88,6 +169,9 @@
 				LastUpgradeCheck = 1600;
 				TargetAttributes = {
 					A50000000000000000000001 = {
+						CreatedOnToolsVersion = 16.0;
+					};
+					A50000000000000000000003 = {
 						CreatedOnToolsVersion = 16.0;
 					};
 				};
@@ -106,12 +190,20 @@
 			projectRoot = "";
 			targets = (
 				A50000000000000000000001 /* CrossApp */,
+				A50000000000000000000003 /* CrossAppTunnel */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
 		A70000000000000000000002 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A70000000000000000000004 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -128,10 +220,28 @@
 				A10000000000000000000001 /* CrossAppApp.swift in Sources */,
 				A10000000000000000000002 /* ContentView.swift in Sources */,
 				A10000000000000000000003 /* BackgroundProbe.swift in Sources */,
+				A10000000000000000000004 /* ProbeStore.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A70000000000000000000003 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A10000000000000000000005 /* PacketTunnelProvider.swift in Sources */,
+				A10000000000000000000006 /* ProbeStore.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		A50000000000000000000004 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A50000000000000000000003 /* CrossAppTunnel */;
+			targetProxy = A90000000000000000000001 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		A80000000000000000000001 /* Debug */ = {
@@ -167,6 +277,7 @@
 		A80000000000000000000003 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = CrossApp/CrossApp.entitlements;
 				CODE_SIGNING_ALLOWED = NO;
 				CODE_SIGNING_REQUIRED = NO;
 				INFOPLIST_FILE = CrossApp/Info.plist;
@@ -184,6 +295,7 @@
 		A80000000000000000000004 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = CrossApp/CrossApp.entitlements;
 				CODE_SIGNING_ALLOWED = NO;
 				CODE_SIGNING_REQUIRED = NO;
 				INFOPLIST_FILE = CrossApp/Info.plist;
@@ -194,6 +306,46 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.example.crossapp;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		A80000000000000000000005 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = CrossAppTunnel/CrossAppTunnel.entitlements;
+				CODE_SIGNING_ALLOWED = NO;
+				CODE_SIGNING_REQUIRED = NO;
+				INFOPLIST_FILE = CrossAppTunnel/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.example.crossapp.tunnel;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		A80000000000000000000006 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = CrossAppTunnel/CrossAppTunnel.entitlements;
+				CODE_SIGNING_ALLOWED = NO;
+				CODE_SIGNING_REQUIRED = NO;
+				INFOPLIST_FILE = CrossAppTunnel/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.example.crossapp.tunnel;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
 				SWIFT_VERSION = 5.0;
 			};
 			name = Release;
@@ -215,6 +367,15 @@
 			buildConfigurations = (
 				A80000000000000000000003 /* Debug */,
 				A80000000000000000000004 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A60000000000000000000003 /* Build configuration list for PBXNativeTarget "CrossAppTunnel" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A80000000000000000000005 /* Debug */,
+				A80000000000000000000006 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

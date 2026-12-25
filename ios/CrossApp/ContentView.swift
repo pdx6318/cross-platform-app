@@ -1,8 +1,9 @@
 import SwiftUI
 import UIKit
+import NetworkExtension
 
 struct ContentView: View {
-    @State private var urlText = ""
+    @State private var urlText = "https://www.baidu.com"
     @State private var intervalText = "30"
     @State private var countText = "3"
     @State private var startNow = true
@@ -15,23 +16,17 @@ struct ContentView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     header()
-
                     Divider()
-
                     statusCard(probe)
-                    configCard(probe)
+                    configCard()
                     actionButtons(probe)
-
                     Divider()
-
-                    logSection(title: "访问日志（[RUN] 定时 / [MANUAL] 手动）",
-                               lines: probe.recentLines(tags: ["RUN", "MANUAL"], limit: 20))
-                    logSection(title: "启动 / 配置 / 错误",
-                               lines: probe.recentLines(tags: ["BOOT", "LIFE", "ERR"], limit: 12))
-
+                    logSection(title: "扩展定时访问日志（[TUNNEL] 划掉主 App 后由此写入）",
+                               lines: probe.recentLines(tags: ["TUNNEL"], limit: 24))
+                    logSection(title: "主 App / 扩展生命周期与错误",
+                               lines: probe.recentLines(tags: ["BOOT", "LIFE", "MANUAL", "ERR"], limit: 16))
                     Divider()
-
-                    Text("说明：本包已移除定位、音频、心跳与通知，仅在你设定的时间点按频率访问网页共 N 次。上划关闭后重开，看访问日志在计划时间段有没有 [RUN] 记录，以及 [BOOT] 的 PID 与空白判定。")
+                    Text("定时访问运行在独立 VPN 隧道扩展进程中，不接管公网流量、不耗定位/音频/通知。启用后状态栏出现 VPN 图标即为扩展存活；划掉本 App 后到期仍由扩展执行，重开可见 [TUNNEL] 记录。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -49,9 +44,9 @@ struct ContentView: View {
 
     private func header() -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("自定时访问网页")
+            Text("划掉后台定时访问测试")
                 .font(.title2.bold())
-            Text("设定开始时间 · 访问频率 · 访问次数 · 清晰日志")
+            Text("主 App 配置 · 独立扩展执行 · 共享日志")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -60,19 +55,22 @@ struct ContentView: View {
     private func statusCard(_ probe: BackgroundProbe) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             row("当前时间", probe.timeString(Date()))
-            row("进程", "\(probe.isBackgroundActive ? "后台" : "前台") · PID \(probe.pid) · 启动 #\(probe.launchCount)")
+            row("后台常驻", probe.statusText(probe.vpnStatus))
+            row("主 App", "PID \(probe.pid) · 启动 #\(probe.launchCount)")
             row("空白判定", probe.lastGapDescription)
-            row("任务状态", probe.state.rawValue)
-            row("进度", "\(probe.completedCount) / \(probe.totalCount) 次 · 成功 \(probe.successCount) 失败 \(probe.failCount)")
-            row("下次触发", probe.nextRunAt.map { probe.timeString($0) } ?? "—")
-            row("最近结果", probe.lastRunResult)
             row("请求网址", probe.targetURLString)
+            if !probe.tunnelError.isEmpty {
+                Text(probe.tunnelError)
+                    .font(.caption2)
+                    .foregroundStyle(.red)
+                    .textSelection(.enabled)
+            }
         }
         .padding(12)
         .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
     }
 
-    private func configCard(_ probe: BackgroundProbe) -> some View {
+    private func configCard() -> some View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 6) {
                 Text("目标网址").font(.caption).foregroundStyle(.secondary)
@@ -89,7 +87,7 @@ struct ContentView: View {
                     TextField("30", text: $intervalText)
                         .textFieldStyle(.roundedBorder)
                         .keyboardType(.numberPad)
-                        .frame(width: 80)
+                        .frame(width: 76)
                     Text("秒").font(.caption).foregroundStyle(.secondary)
                     ForEach([10, 30, 60, 300], id: \.self) { v in
                         Button("\(v)s") { intervalText = "\(v)" }
@@ -105,7 +103,7 @@ struct ContentView: View {
                     TextField("3", text: $countText)
                         .textFieldStyle(.roundedBorder)
                         .keyboardType(.numberPad)
-                        .frame(width: 80)
+                        .frame(width: 76)
                     Text("次").font(.caption).foregroundStyle(.secondary)
                     ForEach([1, 3, 5, 10], id: \.self) { v in
                         Button("\(v)") { countText = "\(v)" }
@@ -131,21 +129,21 @@ struct ContentView: View {
     private func actionButtons(_ probe: BackgroundProbe) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Button("启动定时") {
-                    probe.targetURLString = urlText
-                    probe.startSchedule(
-                        startAt: startNow ? nil : startDate,
+                Button("保存并启用后台常驻") {
+                    probe.applyAndStart(
+                        url: urlText,
                         interval: Int(intervalText) ?? 30,
-                        count: Int(countText) ?? 3
+                        count: Int(countText) ?? 3,
+                        startAt: startNow ? nil : startDate
                     )
                 }
-                Button("停止") { probe.stopSchedule() }
-                Button("立即访问一次") { probe.runOnceManually() }
+                Button("停止") { probe.stopTunnel() }
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.small)
 
             HStack(spacing: 8) {
+                Button("手动访问一次") { probe.runOnceManually() }
                 Button("复制完整日志") {
                     UIPasteboard.general.string = probe.fullLogText()
                     showCopied = true
@@ -154,6 +152,7 @@ struct ContentView: View {
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
+
             if showCopied {
                 Text("已复制到剪贴板").font(.caption2).foregroundStyle(.green)
             }
@@ -180,9 +179,10 @@ struct ContentView: View {
     }
 
     private func color(for line: String) -> Color {
-        if line.contains("[ERR]") || line.contains("失败") || line.contains("已被终止重启") { return .red }
+        if line.contains("[ERR]") || line.contains("失败") { return .red }
+        if line.contains("[TUNNEL]") { return .green }
         if line.contains("[MANUAL]") { return .orange }
-        if line.contains("[RUN]") { return .green }
+        if line.contains("[BOOT]") { return .blue }
         return .secondary
     }
 

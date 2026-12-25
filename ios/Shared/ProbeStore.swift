@@ -141,7 +141,7 @@ final class ProbeStore {
         if let data = try? JSONEncoder().encode(c) {
             ud.set(data, forKey: localConfigKey)
             if let (_, url) = activeContainerURL() {
-                try? data.write(to: url.appendingPathComponent("shared-config.json"), atomically: true)
+                try? data.write(to: url.appendingPathComponent("shared-config.json"), options: .atomic)
             }
             _ = keychainSet(configAccount, String(data: data, encoding: .utf8) ?? "")
         }

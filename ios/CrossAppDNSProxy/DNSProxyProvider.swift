@@ -26,7 +26,7 @@ final class DNSProxyProvider: NEDNSProxyProvider {
     // MARK: - 生命周期
 
     override func startProxy(options: [String : Any]?, completionHandler: @escaping (Error?) -> Void) {
-        if let servers = systemDNSSettings?.servers, let first = servers.first, !first.isEmpty {
+        if let first = systemDNSSettings?.first?.servers?.first, !first.isEmpty {
             upstreamDNS = first
         }
         store.appendLine("DNS扩展", "BOOT",
@@ -56,7 +56,8 @@ final class DNSProxyProvider: NEDNSProxyProvider {
 
     override func handleNewFlow(_ flow: NEAppProxyFlow) -> Bool {
         if let udpFlow = flow as? NEAppProxyUDPFlow {
-            udpFlow.openLocalEndpoint { [weak self] error in
+            guard let local = udpFlow.localEndpoint as? NetworkExtension.NWHostEndpoint else { return false }
+            udpFlow.open(withLocalEndpoint: local) { [weak self] error in
                 if let error = error {
                     self?.store.appendLine("DNS扩展", "ERR", "UDP 本地端点失败 | \(error.localizedDescription)")
                     return
@@ -66,7 +67,8 @@ final class DNSProxyProvider: NEDNSProxyProvider {
             return true
         }
         if let tcpFlow = flow as? NEAppProxyTCPFlow {
-            tcpFlow.openLocalEndpoint { [weak self] error in
+            guard let local = tcpFlow.localEndpoint as? NetworkExtension.NWHostEndpoint else { return false }
+            tcpFlow.open(withLocalEndpoint: local) { [weak self] error in
                 if let error = error {
                     self?.store.appendLine("DNS扩展", "ERR", "TCP 本地端点失败 | \(error.localizedDescription)")
                     return
@@ -85,6 +87,7 @@ final class DNSProxyProvider: NEDNSProxyProvider {
                 self.store.appendLine("DNS扩展", "ERR", "读取 DNS UDP 失败 | \(error.localizedDescription)")
                 return
             }
+            guard let datagrams = datagrams, let endpoints = endpoints else { return }
             for (index, packet) in datagrams.enumerated() where index < endpoints.count {
                 self.forwardUDP(packet: packet, origin: endpoints[index], to: flow)
             }
@@ -92,7 +95,7 @@ final class DNSProxyProvider: NEDNSProxyProvider {
         }
     }
 
-    private func forwardUDP(packet: Data, origin: Network.NWEndpoint, to flow: NEAppProxyUDPFlow) {
+    private func forwardUDP(packet: Data, origin: NetworkExtension.NWEndpoint, to flow: NEAppProxyUDPFlow) {
         let conn = NWConnection(to: Network.NWEndpoint.hostPort(host: .init(upstreamDNS), port: 53), using: .udp)
         track(conn)
         conn.start(queue: queue)
@@ -150,7 +153,7 @@ final class DNSProxyProvider: NEDNSProxyProvider {
         conn.receive(minimumIncompleteLength: 1, maximumLength: 65535) { [weak self] data, _, isComplete, error in
             guard let self = self else { return }
             if let data = data, !data.isEmpty {
-                flow.writeData(data) { _ in
+                flow.write(data) { _ in
                     if isComplete || error != nil {
                         conn.cancel()
                     } else {

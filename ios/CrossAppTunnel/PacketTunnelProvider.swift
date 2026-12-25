@@ -42,6 +42,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             let source = fromProvider != nil ? "providerConfiguration" : "Keychain/本地"
             self.store.appendLine("Tunnel", "BOOT",
                                   "隧道已启动 | 不接管公网流量 | 配置来源 \(source) | 日志通道 \(self.store.logChannelDescription)")
+            self.store.appendLine("Tunnel", "LIFE",
+                                  "扩展独立进程 PID \(getpid()) | 上划关闭主 App 后本进程继续定时访问并追加写共享日志")
             self.startSchedule(self.config)
             self.pumpPackets()
             completionHandler(nil)

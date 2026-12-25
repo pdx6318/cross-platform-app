@@ -28,7 +28,7 @@ struct ContentView: View {
                     logSection(title: "主 App / 扩展生命周期与错误",
                                lines: probe.recentLines(tags: ["BOOT", "LIFE", "SHARE", "MANUAL", "REMOTE", "ERR"], limit: 18))
                     Divider()
-                    Text("定时访问运行在独立 VPN 隧道扩展进程中（上划关闭主 App 后仍由系统托管运行）；隧道不配置任何路由与 DNS，不影响正常上网。启用本测试包期间需暂时关闭你常开的 VPN，因为 iOS 只允许一条 VPN 隧道。配置经 providerConfiguration 下发，日志经 Keychain / 可选 HTTP 上报端点回传，不依赖 App Group。目标网址默认附加 __crossapp_probe 参数，便于在目标站访问日志中核对。")
+                    Text("定时访问运行在独立 VPN 隧道扩展进程中（上划关闭主 App 后仍由系统托管运行），与圈×的后台日志机制相同：扩展进程直接把日志追加写入 App Group 共享目录，主 App 划掉只影响读取、不影响写入。隧道不配置任何路由与 DNS，不影响正常上网；启用期间需暂时关闭常开 VPN，因为 iOS 只允许一条企业 VPN 隧道。配置经 providerConfiguration + 共享目录 + Keychain 三重下发，日志也保留 Keychain / 可选 HTTP 上报作为兜底。目标网址默认附加 __crossapp_probe 参数，便于在目标站访问日志中核对。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -50,7 +50,7 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 4) {
             Text("划掉后台定时访问测试")
                 .font(.title2.bold())
-            Text("VPN 隧道扩展 · 免 App Group 日志 · 探针参数")
+            Text("VPN 隧道扩展 · App Group 共享日志 · 探针参数")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

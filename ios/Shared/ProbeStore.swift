@@ -2,8 +2,9 @@ import Foundation
 import Security
 
 /// 主 App 与隧道扩展共享的配置与日志存储
-/// 不依赖 App Group：优先用系统下发的 providerConfiguration 传配置，
-/// 日志用 Keychain（同一 App 套件默认共享）+ 可选 HTTP 上报端点，App Group 仅作可选增强
+/// 首选 App Group（与全能签证书中 group.c24165f29e.38989e.1~5 对齐，也就是圈×这类正规 App 用的同一套机制）：
+/// 扩展进程独立常驻，直接写共享目录日志文件；主 App 被划掉后只影响读取，不影响写入。
+/// 兜底：providerConfiguration 下发配置 + Keychain + 本地 UserDefaults + 可选 HTTP 上报端点。
 struct ProbeConfig: Codable {
     var targetURL: String = "https://www.baidu.com"
     var interval: Int = 30
@@ -41,7 +42,15 @@ struct ProbeConfig: Codable {
 }
 
 final class ProbeStore {
-    static let groupID = "group.com.example.crossapp"
+    /// 与全能签证书信息中的「应用程序组」完全一致
+    static let groupIDs = [
+        "group.c24165f29e.38989e.1",
+        "group.c24165f29e.38989e.2",
+        "group.c24165f29e.38989e.3",
+        "group.c24165f29e.38989e.4",
+        "group.c24165f29e.38989e.5"
+    ]
+
     static let shared = ProbeStore()
 
     private let lock = NSLock()
@@ -50,28 +59,46 @@ final class ProbeStore {
     private let configAccount = "shared.config"
     private let localLogKey = "probe.localLog"
     private let localConfigKey = "probe.localConfig"
+    private let logFileName = "shared-probe.log"
 
-    private let groupDefaults = UserDefaults(suiteName: ProbeStore.groupID)
     private let ud = UserDefaults.standard
+    private var cachedGroupID: String?
 
-    private var containerURL: URL? {
-        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: ProbeStore.groupID)
+    /// 逐个探测证书给出的 App Group，取第一个实际可写的容器
+    private func activeContainerURL() -> (id: String, url: URL)? {
+        if let id = cachedGroupID, let url = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: id) {
+            return (id, url)
+        }
+        let fm = FileManager.default
+        for id in ProbeStore.groupIDs {
+            guard let url = fm.containerURL(forSecurityApplicationGroupIdentifier: id) else { continue }
+            let probe = url.appendingPathComponent(".group-write-test")
+            do {
+                try "ok".write(to: probe, atomically: true, encoding: .utf8)
+                try fm.removeItem(at: probe)
+                cachedGroupID = id
+                return (id, url)
+            } catch {
+                continue
+            }
+        }
+        return nil
     }
 
-    private var groupLogURL: URL? {
-        containerURL?.appendingPathComponent("shared-probe.log")
+    private func allGroupLogURLs() -> [URL] {
+        let fm = FileManager.default
+        return ProbeStore.groupIDs.compactMap { id in
+            fm.containerURL(forSecurityApplicationGroupIdentifier: id)?
+                .appendingPathComponent(logFileName)
+        }
+    }
+
+    var activeGroupID: String? {
+        activeContainerURL()?.id
     }
 
     var isGroupAvailable: Bool {
-        guard let url = containerURL else { return false }
-        do {
-            let probe = url.appendingPathComponent(".group-write-test")
-            try "ok".write(to: probe, atomically: true, encoding: .utf8)
-            try FileManager.default.removeItem(at: probe)
-            return true
-        } catch {
-            return false
-        }
+        activeContainerURL() != nil
     }
 
     var isKeychainAvailable: Bool {
@@ -81,7 +108,12 @@ final class ProbeStore {
 
     var logChannelDescription: String {
         let kc = isKeychainAvailable ? "Keychain✓" : "Keychain✗"
-        let ag = isGroupAvailable ? "AppGroup✓" : "AppGroup✗"
+        let ag: String
+        if let id = activeGroupID {
+            ag = "AppGroup✓(\(id))"
+        } else {
+            ag = "AppGroup✗"
+        }
         return "\(kc) · \(ag)"
     }
 
@@ -108,7 +140,9 @@ final class ProbeStore {
         defer { lock.unlock() }
         if let data = try? JSONEncoder().encode(c) {
             ud.set(data, forKey: localConfigKey)
-            groupDefaults?.set(data, forKey: localConfigKey)
+            if let (_, url) = activeContainerURL() {
+                try? data.write(to: url.appendingPathComponent("shared-config.json"), atomically: true)
+            }
             _ = keychainSet(configAccount, String(data: data, encoding: .utf8) ?? "")
         }
     }
@@ -120,7 +154,8 @@ final class ProbeStore {
            let c = try? JSONDecoder().decode(ProbeConfig.self, from: data) {
             return c
         }
-        if let data = groupDefaults?.data(forKey: localConfigKey),
+        if let (_, url) = activeContainerURL(),
+           let data = try? Data(contentsOf: url.appendingPathComponent("shared-config.json")),
            let c = try? JSONDecoder().decode(ProbeConfig.self, from: data) {
             return c
         }
@@ -143,27 +178,45 @@ final class ProbeStore {
     func appendLine(_ source: String, _ tag: String, _ message: String) {
         let now = Date()
         let line = "\(timeString(now)) | \(source) | PID \(getpid()) | [\(tag)] | \(message)"
+        let lineData = Data("\(line)\n".utf8)
+
         lock.lock()
         let endpoint = loadConfigNoLock().logEndpoint
-        let localText = (ud.string(forKey: localLogKey) ?? "")
-        ud.set(appendCapped(localText, line: line), forKey: localLogKey)
 
+        // 1) App Group 共享日志文件：与圈×的日志机制一致，扩展进程直接追加写，主 App 划掉不影响
+        if let (_, url) = activeContainerURL() {
+            let logURL = url.appendingPathComponent(logFileName)
+            appendData(lineData, to: logURL)
+        }
+
+        // 2) Keychain 兜底（同 App 套件默认共享）
         let kcText = keychainGet(logAccount) ?? ""
         _ = keychainSet(logAccount, appendCapped(kcText, line: line))
 
-        if let url = groupLogURL {
-            if let handle = try? FileHandle(forWritingTo: url) {
-                handle.seekToEndOfFile()
-                handle.write(Data("\(line)\n".utf8))
-                try? handle.close()
-            } else {
-                try? "\(line)\n".write(to: url, atomically: true, encoding: .utf8)
-            }
-        }
+        // 3) 主 App 本地 UserDefaults 兜底
+        let localText = ud.string(forKey: localLogKey) ?? ""
+        ud.set(appendCapped(localText, line: line), forKey: localLogKey)
         lock.unlock()
 
+        // 4) 可选 HTTP 上报端点
         if !endpoint.isEmpty {
             reportToEndpoint(endpoint, line: line, tag: tag, source: source, at: now)
+        }
+    }
+
+    /// 追加写文件；没有 FileHandle 时先读旧内容再整体写回，绝不使用 atomically 覆盖
+    private func appendData(_ data: Data, to url: URL) {
+        let fm = FileManager.default
+        if !fm.fileExists(atPath: url.path) {
+            try? data.write(to: url, options: .atomic)
+            return
+        }
+        if let handle = try? FileHandle(forWritingTo: url) {
+            defer { try? handle.close() }
+            handle.seekToEndOfFile()
+            handle.write(data)
+        } else if let old = try? Data(contentsOf: url) {
+            try? (old + data).write(to: url, options: .atomic)
         }
     }
 
@@ -171,9 +224,11 @@ final class ProbeStore {
         lock.lock()
         defer { lock.unlock() }
         var all: [String] = []
-        if let s = ud.string(forKey: localLogKey) { all.append(s) }
+        for url in allGroupLogURLs() {
+            if let s = try? String(contentsOf: url, encoding: .utf8) { all.append(s) }
+        }
         if let s = keychainGet(logAccount) { all.append(s) }
-        if let url = groupLogURL, let s = try? String(contentsOf: url, encoding: .utf8) { all.append(s) }
+        if let s = ud.string(forKey: localLogKey) { all.append(s) }
         var seen = Set<String>()
         var unique: [String] = []
         for line in all.split(separator: "\n").map(String.init) {
@@ -183,7 +238,7 @@ final class ProbeStore {
             }
         }
         unique.sort { $0.prefix(8) < $1.prefix(8) }
-        return unique.suffix(300).joined(separator: "\n")
+        return unique.suffix(400).joined(separator: "\n")
     }
 
     func recentLines(tags: [String]?, limit: Int = 20) -> [String] {
@@ -199,7 +254,9 @@ final class ProbeStore {
         defer { lock.unlock() }
         ud.removeObject(forKey: localLogKey)
         _ = keychainSet(logAccount, "")
-        if let url = groupLogURL { try? FileManager.default.removeItem(at: url) }
+        for url in allGroupLogURLs() {
+            try? FileManager.default.removeItem(at: url)
+        }
     }
 
     /// 从日志上报端点拉取远端日志文本（需端点支持 GET 返回文本）
@@ -237,7 +294,7 @@ final class ProbeStore {
     private func appendCapped(_ text: String, line: String) -> String {
         let lines = (text + "\n" + line).split(separator: "\n").map(String.init)
             .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-        return Array(lines.suffix(300)).joined(separator: "\n")
+        return Array(lines.suffix(400)).joined(separator: "\n")
     }
 
     private func loadConfigNoLock() -> ProbeConfig {

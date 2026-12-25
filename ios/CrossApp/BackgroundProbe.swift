@@ -435,7 +435,7 @@ final class BackgroundProbe: NSObject, CLLocationManagerDelegate {
 
         let ud = UserDefaults.standard
         let prevPid = ud.object(forKey: lastPidKey) as? Int
-        let pidChanged = prevPid != nil && prevPid != pid
+        let pidChanged = prevPid.map { $0 != Int(pid) } ?? false
         var gapText = "首次安装"
         if let lastBeat = ud.object(forKey: lastBeatKey) as? Double {
             let gap = Int(Date().timeIntervalSince(Date(timeIntervalSince1970: lastBeat)))
@@ -449,7 +449,7 @@ final class BackgroundProbe: NSObject, CLLocationManagerDelegate {
         } else if pidChanged, let prev = prevPid {
             gapText = "上次 PID \(prev) → 本次 PID \(pid)（进程已被终止重启）"
         }
-        ud.set(pid, forKey: lastPidKey)
+        ud.set(Int(pid), forKey: lastPidKey)
         lastGapDescription = gapText
         appendLine(.boot, "进程启动 #\(launchCount) | PID \(pid) | \(isBackgroundActive ? "后台启动" : "前台启动") | \(gapText)")
     }

@@ -10,7 +10,7 @@ final class ProbeStore {
     private let lock = NSLock()
 
     private var logURL: URL? {
-        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: groupID)?
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: ProbeStore.groupID)?
             .appendingPathComponent("shared-probe.log")
     }
 

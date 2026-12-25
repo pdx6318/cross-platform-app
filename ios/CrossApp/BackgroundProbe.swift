@@ -42,7 +42,7 @@ final class BackgroundProbe: NSObject, CLLocationManagerDelegate {
     private(set) var lastTaskResult: String = "尚未执行"
     private(set) var launchCount: Int = 0
     private(set) var isBackgroundActive: Bool = false
-    private let pid = getpid()
+    let pid = getpid()
 
     /// 定时访问百度的间隔（秒），默认 30 秒，可切换 15 / 30 / 60
     var taskInterval: TimeInterval {

@@ -11,9 +11,9 @@
 		A10000000000000000000002 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000002 /* ContentView.swift */; };
 		A10000000000000000000003 /* BackgroundProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000005 /* BackgroundProbe.swift */; };
 		A10000000000000000000004 /* ProbeStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000006 /* ProbeStore.swift */; };
-		A10000000000000000000005 /* DNSProxyProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000008 /* DNSProxyProvider.swift */; };
+		A10000000000000000000005 /* PacketTunnelProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000008 /* PacketTunnelProvider.swift */; };
 		A10000000000000000000006 /* ProbeStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000006 /* ProbeStore.swift */; };
-		A10000000000000000000007 /* CrossAppDNSProxy.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = A20000000000000000000007 /* CrossAppDNSProxy.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		A10000000000000000000007 /* CrossAppTunnel.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = A20000000000000000000007 /* CrossAppTunnel.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -22,7 +22,7 @@
 			containerPortal = A50000000000000000000002 /* Project object */;
 			proxyType = 1;
 			remoteGlobalIDString = A50000000000000000000003;
-			remoteInfo = CrossAppDNSProxy;
+			remoteInfo = CrossAppTunnel;
 		};
 /* End PBXContainerItemProxy section */
 
@@ -33,7 +33,7 @@
 			dstPath = "";
 			dstSubfolderSpec = 13;
 			files = (
-				A10000000000000000000007 /* CrossAppDNSProxy.appex in Embed App Extensions */,
+				A10000000000000000000007 /* CrossAppTunnel.appex in Embed App Extensions */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -46,11 +46,11 @@
 		A20000000000000000000004 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A20000000000000000000005 /* BackgroundProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundProbe.swift; sourceTree = "<group>"; };
 		A20000000000000000000006 /* ProbeStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProbeStore.swift; sourceTree = "<group>"; };
-		A20000000000000000000007 /* CrossAppDNSProxy.appex */ = {isa = PBXFileReference; explicitFileType = wrapper.app-extension; includeInIndex = 0; path = CrossAppDNSProxy.appex; sourceTree = BUILT_PRODUCTS_DIR; };
-		A20000000000000000000008 /* DNSProxyProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DNSProxyProvider.swift; sourceTree = "<group>"; };
+		A20000000000000000000007 /* CrossAppTunnel.appex */ = {isa = PBXFileReference; explicitFileType = wrapper.app-extension; includeInIndex = 0; path = CrossAppTunnel.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		A20000000000000000000008 /* PacketTunnelProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PacketTunnelProvider.swift; sourceTree = "<group>"; };
 		A20000000000000000000009 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A2000000000000000000000A /* CrossApp.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = CrossApp.entitlements; sourceTree = "<group>"; };
-		A2000000000000000000000B /* CrossAppDNSProxy.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = CrossAppDNSProxy.entitlements; sourceTree = "<group>"; };
+		A2000000000000000000000B /* CrossAppTunnel.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = CrossAppTunnel.entitlements; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -76,7 +76,7 @@
 			children = (
 				A40000000000000000000002 /* CrossApp */,
 				A40000000000000000000004 /* Shared */,
-				A40000000000000000000005 /* CrossAppDNSProxy */,
+				A40000000000000000000005 /* CrossAppTunnel */,
 				A40000000000000000000003 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -97,7 +97,7 @@
 			isa = PBXGroup;
 			children = (
 				A20000000000000000000003 /* CrossApp.app */,
-				A20000000000000000000007 /* CrossAppDNSProxy.appex */,
+				A20000000000000000000007 /* CrossAppTunnel.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -110,14 +110,14 @@
 			path = Shared;
 			sourceTree = "<group>";
 		};
-		A40000000000000000000005 /* CrossAppDNSProxy */ = {
+		A40000000000000000000005 /* CrossAppTunnel */ = {
 			isa = PBXGroup;
 			children = (
-				A20000000000000000000008 /* DNSProxyProvider.swift */,
+				A20000000000000000000008 /* PacketTunnelProvider.swift */,
 				A20000000000000000000009 /* Info.plist */,
-				A2000000000000000000000B /* CrossAppDNSProxy.entitlements */,
+				A2000000000000000000000B /* CrossAppTunnel.entitlements */,
 			);
-			path = CrossAppDNSProxy;
+			path = CrossAppTunnel;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -142,9 +142,9 @@
 			productReference = A20000000000000000000003 /* CrossApp.app */;
 			productType = "com.apple.product-type.application";
 		};
-		A50000000000000000000003 /* CrossAppDNSProxy */ = {
+		A50000000000000000000003 /* CrossAppTunnel */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = A60000000000000000000003 /* Build configuration list for PBXNativeTarget "CrossAppDNSProxy" */;
+			buildConfigurationList = A60000000000000000000003 /* Build configuration list for PBXNativeTarget "CrossAppTunnel" */;
 			buildPhases = (
 				A70000000000000000000003 /* Sources */,
 				A30000000000000000000002 /* Frameworks */,
@@ -154,9 +154,9 @@
 			);
 			dependencies = (
 			);
-			name = CrossAppDNSProxy;
-			productName = CrossAppDNSProxy;
-			productReference = A20000000000000000000007 /* CrossAppDNSProxy.appex */;
+			name = CrossAppTunnel;
+			productName = CrossAppTunnel;
+			productReference = A20000000000000000000007 /* CrossAppTunnel.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
@@ -190,7 +190,7 @@
 			projectRoot = "";
 			targets = (
 				A50000000000000000000001 /* CrossApp */,
-				A50000000000000000000003 /* CrossAppDNSProxy */,
+				A50000000000000000000003 /* CrossAppTunnel */,
 			);
 		};
 /* End PBXProject section */
@@ -228,7 +228,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				A10000000000000000000005 /* DNSProxyProvider.swift in Sources */,
+				A10000000000000000000005 /* PacketTunnelProvider.swift in Sources */,
 				A10000000000000000000006 /* ProbeStore.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -238,7 +238,7 @@
 /* Begin PBXTargetDependency section */
 		A50000000000000000000004 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
-			target = A50000000000000000000003 /* CrossAppDNSProxy */;
+			target = A50000000000000000000003 /* CrossAppTunnel */;
 			targetProxy = A90000000000000000000001 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
@@ -252,7 +252,7 @@
 				CLANG_ENABLE_OBJC_ARC = YES;
 				CODE_SIGNING_ALLOWED = NO;
 				CODE_SIGNING_REQUIRED = NO;
-				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				SDKROOT = iphoneos;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -267,7 +267,7 @@
 				CLANG_ENABLE_OBJC_ARC = YES;
 				CODE_SIGNING_ALLOWED = NO;
 				CODE_SIGNING_REQUIRED = NO;
-				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				SDKROOT = iphoneos;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -281,7 +281,7 @@
 				CODE_SIGNING_ALLOWED = NO;
 				CODE_SIGNING_REQUIRED = NO;
 				INFOPLIST_FILE = CrossApp/Info.plist;
-				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -299,7 +299,7 @@
 				CODE_SIGNING_ALLOWED = NO;
 				CODE_SIGNING_REQUIRED = NO;
 				INFOPLIST_FILE = CrossApp/Info.plist;
-				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -313,17 +313,17 @@
 		A80000000000000000000005 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				CODE_SIGN_ENTITLEMENTS = CrossAppDNSProxy/CrossAppDNSProxy.entitlements;
+				CODE_SIGN_ENTITLEMENTS = CrossAppTunnel/CrossAppTunnel.entitlements;
 				CODE_SIGNING_ALLOWED = NO;
 				CODE_SIGNING_REQUIRED = NO;
-				INFOPLIST_FILE = CrossAppDNSProxy/Info.plist;
-				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				INFOPLIST_FILE = CrossAppTunnel/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.example.crossapp.dnsproxy;
+				PRODUCT_BUNDLE_IDENTIFIER = com.example.crossapp.tunnel;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				SWIFT_VERSION = 5.0;
@@ -333,17 +333,17 @@
 		A80000000000000000000006 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				CODE_SIGN_ENTITLEMENTS = CrossAppDNSProxy/CrossAppDNSProxy.entitlements;
+				CODE_SIGN_ENTITLEMENTS = CrossAppTunnel/CrossAppTunnel.entitlements;
 				CODE_SIGNING_ALLOWED = NO;
 				CODE_SIGNING_REQUIRED = NO;
-				INFOPLIST_FILE = CrossAppDNSProxy/Info.plist;
-				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				INFOPLIST_FILE = CrossAppTunnel/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.example.crossapp.dnsproxy;
+				PRODUCT_BUNDLE_IDENTIFIER = com.example.crossapp.tunnel;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				SWIFT_VERSION = 5.0;
@@ -371,7 +371,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		A60000000000000000000003 /* Build configuration list for PBXNativeTarget "CrossAppDNSProxy" */ = {
+		A60000000000000000000003 /* Build configuration list for PBXNativeTarget "CrossAppTunnel" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				A80000000000000000000005 /* Debug */,

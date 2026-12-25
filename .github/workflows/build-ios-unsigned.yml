@@ -22,8 +22,8 @@ jobs:
         run: |
           APP=build/Build/Products/Release-iphoneos/CrossApp.app
           ls -la "$APP/PlugIns"
-          test -f "$APP/PlugIns/CrossAppDNSProxy.appex/CrossAppDNSProxy"
-          test -f "$APP/PlugIns/CrossAppDNSProxy.appex/Info.plist"
+          test -f "$APP/PlugIns/CrossAppTunnel.appex/CrossAppTunnel"
+          test -f "$APP/PlugIns/CrossAppTunnel.appex/Info.plist"
       - name: Package unsigned IPA
         run: |
           mkdir -p Payload

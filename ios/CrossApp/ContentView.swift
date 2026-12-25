@@ -8,6 +8,8 @@ struct ContentView: View {
     @State private var countText = "3"
     @State private var startNow = true
     @State private var startDate = Date().addingTimeInterval(120)
+    @State private var logEndpointText = ""
+    @State private var attachProbeParams = true
     @State private var showCopied = false
 
     var body: some View {
@@ -21,12 +23,12 @@ struct ContentView: View {
                     configCard()
                     actionButtons(probe)
                     Divider()
-                    logSection(title: "扩展定时访问日志（[DNS] 划掉主 App 后由此写入）",
-                               lines: probe.recentLines(tags: ["DNS"], limit: 24))
+                    logSection(title: "隧道扩展定时访问日志（[TUNNEL] 划掉主 App 后由此写入）",
+                               lines: probe.recentLines(tags: ["TUNNEL"], limit: 24))
                     logSection(title: "主 App / 扩展生命周期与错误",
-                               lines: probe.recentLines(tags: ["BOOT", "LIFE", "SHARE", "MANUAL", "ERR"], limit: 16))
+                               lines: probe.recentLines(tags: ["BOOT", "LIFE", "SHARE", "MANUAL", "REMOTE", "ERR"], limit: 18))
                     Divider()
-                    Text("定时访问运行在独立 DNS 代理扩展进程中，不占用 VPN 隧道，可与常开 VPN 并存（要求非 Always-On VPN、且常开 VPN 未同时占用 DNS 代理）。不耗定位/音频/通知；启用后「设置 → VPN 与设备管理 → DNS 代理」可见本扩展。划掉本 App 后到期仍由扩展执行，重开可见 [DNS] 记录。")
+                    Text("定时访问运行在独立 VPN 隧道扩展进程中（上划关闭主 App 后仍由系统托管运行）；隧道不配置任何路由与 DNS，不影响正常上网。启用本测试包期间需暂时关闭你常开的 VPN，因为 iOS 只允许一条 VPN 隧道。配置经 providerConfiguration 下发，日志经 Keychain / 可选 HTTP 上报端点回传，不依赖 App Group。目标网址默认附加 __crossapp_probe 参数，便于在目标站访问日志中核对。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -38,6 +40,8 @@ struct ContentView: View {
             urlText = p.targetURLString
             intervalText = "\(p.intervalSeconds)"
             countText = "\(p.totalCount)"
+            logEndpointText = p.logEndpoint
+            attachProbeParams = p.attachProbeParams
             if let s = p.startAt { startDate = s }
         }
     }
@@ -46,7 +50,7 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 4) {
             Text("划掉后台定时访问测试")
                 .font(.title2.bold())
-            Text("DNS 代理扩展 · 不占 VPN 通道 · 共享日志")
+            Text("VPN 隧道扩展 · 免 App Group 日志 · 探针参数")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -56,12 +60,12 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 8) {
             row("当前时间", probe.timeString(Date()))
             row("后台常驻", probe.statusText())
-            row("共享目录", probe.groupAvailable ? "可用" : "不可用（全能签需勾选 App Group）")
+            row("日志通道", probe.channelDescription)
             row("主 App", "PID \(probe.pid) · 启动 #\(probe.launchCount)")
             row("空白判定", probe.lastGapDescription)
             row("请求网址", probe.targetURLString)
-            if !probe.proxyError.isEmpty {
-                Text(probe.proxyError)
+            if !probe.tunnelError.isEmpty {
+                Text(probe.tunnelError)
                     .font(.caption2)
                     .foregroundStyle(.red)
                     .textSelection(.enabled)
@@ -122,6 +126,18 @@ struct ContentView: View {
                         .font(.caption)
                 }
             }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("日志上报地址（可选，POST JSON，也可 GET 拉回显示）")
+                    .font(.caption).foregroundStyle(.secondary)
+                TextField("https://your-server.com/probe-log", text: $logEndpointText)
+                    .textFieldStyle(.roundedBorder)
+                    .textInputAutocapitalization(.never)
+                    .keyboardType(.URL)
+                    .autocorrectionDisabled()
+                Toggle("访问网址时附加 __crossapp_probe 时间戳参数", isOn: $attachProbeParams)
+                    .font(.caption)
+            }
         }
         .padding(12)
         .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
@@ -135,10 +151,12 @@ struct ContentView: View {
                         url: urlText,
                         interval: Int(intervalText) ?? 30,
                         count: Int(countText) ?? 3,
-                        startAt: startNow ? nil : startDate
+                        startAt: startNow ? nil : startDate,
+                        logEndpoint: logEndpointText,
+                        attachProbeParams: attachProbeParams
                     )
                 }
-                Button("停止") { probe.stopProxy() }
+                Button("停止") { probe.stopTunnel() }
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.small)
@@ -154,8 +172,13 @@ struct ContentView: View {
             .buttonStyle(.bordered)
             .controlSize(.small)
 
-            if showCopied {
-                Text("已复制到剪贴板").font(.caption2).foregroundStyle(.green)
+            HStack(spacing: 8) {
+                Button("拉取远端日志") { probe.refreshRemoteLogs() }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                if showCopied {
+                    Text("已复制到剪贴板").font(.caption2).foregroundStyle(.green)
+                }
             }
         }
     }
@@ -181,8 +204,9 @@ struct ContentView: View {
 
     private func color(for line: String) -> Color {
         if line.contains("[ERR]") || line.contains("失败") { return .red }
-        if line.contains("[DNS]") { return .green }
+        if line.contains("[TUNNEL]") { return .green }
         if line.contains("[MANUAL]") { return .orange }
+        if line.contains("[REMOTE]") { return .purple }
         if line.contains("[BOOT]") || line.contains("[SHARE]") { return .blue }
         return .secondary
     }

@@ -9,6 +9,8 @@ struct ProbeConfig: Codable {
     var targetURL: String = "https://www.baidu.com"
     var interval: Int = 30
     var count: Int = 3
+    /// true = 立即开始；false = 按 startAt 定时开始（持久化，重开 App 不丢失）
+    var startNow: Bool = true
     var startAt: Double? = nil
     var logEndpoint: String = ""
     var attachProbeParams: Bool = true
@@ -19,6 +21,7 @@ struct ProbeConfig: Codable {
             "targetURL": targetURL,
             "interval": interval,
             "count": count,
+            "startNow": startNow,
             "logEndpoint": logEndpoint,
             "attachProbeParams": attachProbeParams,
             "version": version
@@ -33,6 +36,7 @@ struct ProbeConfig: Codable {
         c.targetURL = url
         c.interval = (dict["interval"] as? NSNumber)?.intValue ?? 30
         c.count = (dict["count"] as? NSNumber)?.intValue ?? 3
+        c.startNow = (dict["startNow"] as? NSNumber)?.boolValue ?? (dict["startAt"] == nil)
         c.logEndpoint = dict["logEndpoint"] as? String ?? ""
         c.attachProbeParams = (dict["attachProbeParams"] as? NSNumber)?.boolValue ?? true
         c.version = (dict["version"] as? NSNumber)?.intValue ?? 1
@@ -115,6 +119,44 @@ final class ProbeStore {
             ag = "AppGroup✗"
         }
         return "\(kc) · \(ag)"
+    }
+
+    /// 读取当前进程真实签名里的 entitlements，用于定位全能签重签是否注入了 App Group / 网络扩展权限
+    func signingDiagnostics() -> String {
+        var code: SecCode?
+        guard SecCodeCopySelf([] , &code) == errSecSuccess, let c = code else {
+            return "签名信息不可读"
+        }
+        var info: CFDictionary?
+        let status = SecCodeCopySigningInformation(c, [], &info)
+        guard status == errSecSuccess,
+              let dict = info as? [String: Any],
+              let ent = dict[kSecCodeInfoEntitlementsDict as String] as? [String: Any] else {
+            return "签名 entitlements 不可读(status \(status))"
+        }
+        let groups = ent["com.apple.security.application-groups"] as? [String] ?? []
+        let ne = ent["com.apple.developer.networking.networkextension"] as? [String] ?? []
+        let team = ent["com.apple.developer.team-identifier"] as? String ?? "?"
+        let appID = ent["application-identifier"] as? String ?? "?"
+        return "签名: team=\(team) appID=\(appID) NE=[\(ne.joined(separator: ","))] AppGroup=[\(groups.joined(separator: ","))]"
+    }
+
+    /// App Group 逐个探测详情，便于确认是「未注入 entitlements」还是「容器不可写」
+    func groupProbeDiagnostics() -> String {
+        let fm = FileManager.default
+        return ProbeStore.groupIDs.map { id in
+            guard let url = fm.containerURL(forSecurityApplicationGroupIdentifier: id) else {
+                return "\(id):nil"
+            }
+            let probe = url.appendingPathComponent(".group-diag-\(getpid())")
+            do {
+                try "ok".write(to: probe, options: .atomic, encoding: .utf8)
+                try? fm.removeItem(at: probe)
+                return "\(id):可写"
+            } catch {
+                return "\(id):不可写(\(error.localizedDescription))"
+            }
+        }.joined(separator: " | ")
     }
 
     // MARK: - 配置

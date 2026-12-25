@@ -9,7 +9,18 @@ final class BackgroundProbe: NSObject {
     static let shared = BackgroundProbe()
 
     private let store = ProbeStore.shared
-    private let tunnelBundleID = "com.example.crossapp.tunnel"
+    /// 从实际安装的 .appex 读取真实 Bundle ID，避免全能签重签改写扩展 ID 后对不上
+    private let tunnelBundleID: String = {
+        let plugins = Bundle.main.bundleURL.appendingPathComponent("PlugIns")
+        if let items = try? FileManager.default.contentsOfDirectory(atPath: plugins.path),
+           let appex = items.first(where: { $0.hasSuffix(".appex") }),
+           let info = NSDictionary(contentsOfFile: plugins.appendingPathComponent(appex)
+            .appendingPathComponent("Info.plist").path),
+           let bid = info["CFBundleIdentifier"] as? String, !bid.isEmpty {
+            return bid
+        }
+        return "com.example.crossapp.tunnel"
+    }()
     private var manager: NETunnelProviderManager?
 
     private(set) var vpnStatus: NEVPNStatus = .invalid
@@ -26,6 +37,7 @@ final class BackgroundProbe: NSObject {
     var startAt: Date? { cfg.startAt.map { Date(timeIntervalSince1970: $0) } }
     var logEndpoint: String { cfg.logEndpoint }
     var attachProbeParams: Bool { cfg.attachProbeParams }
+    var startNow: Bool { cfg.startNow }
     var channelDescription: String { store.logChannelDescription }
 
     override init() {
@@ -46,7 +58,12 @@ final class BackgroundProbe: NSObject {
         ud.set(launchCount, forKey: "probe.appLaunchCount")
         lastGapDescription = detectGap()
         store.appendLine("主App", "BOOT", "主 App 启动 #\(launchCount) | \(lastGapDescription)")
-        store.appendLine("主App", "SHARE", "日志通道 \(channelDescription)（不依赖 App Group）")
+        store.appendLine("主App", "SHARE", "日志通道 \(channelDescription)")
+        if !store.isGroupAvailable {
+            store.appendLine("主App", "SHARE", "App Group 探测: \(store.groupProbeDiagnostics())")
+        }
+        store.appendLine("主App", "SHARE", store.signingDiagnostics())
+        store.appendLine("主App", "SHARE", "扩展 Bundle ID: \(tunnelBundleID)")
     }
 
     private func detectGap() -> String {
@@ -76,28 +93,43 @@ final class BackgroundProbe: NSObject {
                 self.store.appendLine("主App", "ERR", "读取 VPN 配置失败 | \(error.localizedDescription)")
                 return
             }
-            self.manager = managers?.first(where: { ($0.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier == self.tunnelBundleID })
-                ?? managers?.first
-                ?? NETunnelProviderManager()
+            // 严格按扩展 Bundle ID 匹配，绝不误用圈×等其他 App 的 VPN 配置
+            self.manager = managers?.first(where: {
+                ($0.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier == self.tunnelBundleID
+            }) ?? NETunnelProviderManager()
             self.vpnStatus = self.manager?.connection.status ?? .invalid
             self.store.appendLine("主App", "LIFE", "当前后台常驻状态: \(self.statusText())")
+            self.logInstalledVPNs(managers ?? [])
         }
     }
 
+    private func logInstalledVPNs(_ managers: [NETunnelProviderManager]) {
+        guard !managers.isEmpty else {
+            store.appendLine("主App", "SHARE", "系统 VPN 配置清单: （空）")
+            return
+        }
+        let desc = managers.map { m in
+            let bid = (m.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier ?? "系统内置"
+            return "\(bid) [enabled=\(m.isEnabled), status=\(m.connection.status.rawValue)]"
+        }.joined(separator: " | ")
+        store.appendLine("主App", "SHARE", "系统 VPN 配置清单: \(desc)")
+    }
+
     /// 保存定时配置并启动/重启常驻扩展
-    func applyAndStart(url: String, interval: Int, count: Int, startAt date: Date?,
+    func applyAndStart(url: String, interval: Int, count: Int, startNow: Bool, startAt date: Date?,
                        logEndpoint: String, attachProbeParams: Bool) {
         var c = store.loadConfig()
         c.targetURL = url
         c.interval = interval
         c.count = count
-        c.startAt = date?.timeIntervalSince1970
+        c.startNow = startNow
+        c.startAt = startNow ? nil : date?.timeIntervalSince1970
         c.logEndpoint = logEndpoint
         c.attachProbeParams = attachProbeParams
         c.version += 1
         store.saveConfig(c)
 
-        let startText = date.map { store.timeString($0) } ?? "立即"
+        let startText = startNow ? "立即" : date.map { store.timeString($0) } ?? "立即"
         store.appendLine("主App", "LIFE",
                          "保存配置 | 开始 \(startText) | 每 \(c.interval) 秒 | 共 \(c.count) 次 | \(c.targetURL)")
         startTunnel(config: c)
@@ -134,6 +166,18 @@ final class BackgroundProbe: NSObject {
                 do {
                     try mgr.connection.startVPNTunnel()
                     self.tunnelError = ""
+                    // 4 秒后仍未连接 → 输出可定位的诊断信息
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+                        guard let self = self, self.manager === mgr else { return }
+                        if mgr.connection.status != .connected {
+                            let msg = "启动 4 秒后仍未连接（\(self.statusText())）| 检查: ①圈×等企业 VPN 是否已关闭 ②全能签是否对 .appex 重签并保留 packet-tunnel-provider ③扩展是否启动即崩溃"
+                            self.tunnelError = msg
+                            self.store.appendLine("主App", "ERR", msg)
+                            NETunnelProviderManager.loadAllFromPreferences { ms, _ in
+                                self.logInstalledVPNs(ms ?? [])
+                            }
+                        }
+                    }
                 } catch {
                     let msg = "启动隧道失败 | \(error.localizedDescription) | 证书可能不含 packet-tunnel-provider 权限"
                     self.tunnelError = msg

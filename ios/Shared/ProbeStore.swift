@@ -1,6 +1,6 @@
 import Foundation
 
-/// 主 App 与 VPN 隧道扩展共享的配置与日志存储（App Group 容器）
+/// 主 App 与 DNS 代理扩展共享的配置与日志存储（App Group 容器）
 /// 划掉主 App 后扩展仍可读写这里的文件，重开主 App 即可看到完整时间线
 final class ProbeStore {
     static let groupID = "group.com.example.crossapp"
@@ -9,9 +9,25 @@ final class ProbeStore {
     private let defaults = UserDefaults(suiteName: ProbeStore.groupID) ?? .standard
     private let lock = NSLock()
 
+    /// App Group 共享容器是否真正可用（全能签重签时必须注入 App Groups 权限）
+    var isGroupAvailable: Bool {
+        guard let url = containerURL else { return false }
+        do {
+            let probe = url.appendingPathComponent(".group-write-test")
+            try "ok".write(to: probe, atomically: true, encoding: .utf8)
+            try FileManager.default.removeItem(at: probe)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    private var containerURL: URL? {
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: ProbeStore.groupID)
+    }
+
     private var logURL: URL? {
-        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: ProbeStore.groupID)?
-            .appendingPathComponent("shared-probe.log")
+        containerURL?.appendingPathComponent("shared-probe.log")
     }
 
     private let urlKey = "probe.targetURL"
@@ -19,6 +35,7 @@ final class ProbeStore {
     private let countKey = "probe.count"
     private let startAtKey = "probe.startAt"
     private let lastLogAtKey = "probe.lastLogAt"
+    private let versionKey = "probe.scheduleVersion"
 
     func normalizeURL(_ raw: String) -> String {
         var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -68,6 +85,12 @@ final class ProbeStore {
         }
     }
 
+    /// 每次主 App 点「保存并启用」递增，扩展据此重置计数并重新调度
+    var scheduleVersion: Int {
+        get { defaults.integer(forKey: versionKey) }
+        set { defaults.set(newValue, forKey: versionKey) }
+    }
+
     func lastLogTimestamp() -> Double? {
         defaults.object(forKey: lastLogAtKey) as? Double
     }
@@ -78,7 +101,7 @@ final class ProbeStore {
         return f.string(from: date)
     }
 
-    /// source: "主App" 或 "扩展"；tag: BOOT / LIFE / TUNNEL / LOCAL / MANUAL / ERR
+    /// source: "主App" 或 "DNS扩展"；tag: BOOT / LIFE / DNS / MANUAL / ERR / SHARE
     func appendLine(_ source: String, _ tag: String, _ message: String) {
         let now = Date()
         let line = "\(timeString(now)) | \(source) | PID \(getpid()) | [\(tag)] | \(message)"

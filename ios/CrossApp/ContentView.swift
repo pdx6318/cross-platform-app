@@ -21,12 +21,12 @@ struct ContentView: View {
                     configCard()
                     actionButtons(probe)
                     Divider()
-                    logSection(title: "扩展定时访问日志（[TUNNEL] 划掉主 App 后由此写入）",
-                               lines: probe.recentLines(tags: ["TUNNEL"], limit: 24))
+                    logSection(title: "扩展定时访问日志（[DNS] 划掉主 App 后由此写入）",
+                               lines: probe.recentLines(tags: ["DNS"], limit: 24))
                     logSection(title: "主 App / 扩展生命周期与错误",
-                               lines: probe.recentLines(tags: ["BOOT", "LIFE", "MANUAL", "ERR"], limit: 16))
+                               lines: probe.recentLines(tags: ["BOOT", "LIFE", "SHARE", "MANUAL", "ERR"], limit: 16))
                     Divider()
-                    Text("定时访问运行在独立 VPN 隧道扩展进程中，不接管公网流量、不耗定位/音频/通知。启用后状态栏出现 VPN 图标即为扩展存活；划掉本 App 后到期仍由扩展执行，重开可见 [TUNNEL] 记录。")
+                    Text("定时访问运行在独立 DNS 代理扩展进程中，不占用 VPN 隧道，可与常开 VPN 并存（要求非 Always-On VPN、且常开 VPN 未同时占用 DNS 代理）。不耗定位/音频/通知；启用后「设置 → VPN 与设备管理 → DNS 代理」可见本扩展。划掉本 App 后到期仍由扩展执行，重开可见 [DNS] 记录。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -46,7 +46,7 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 4) {
             Text("划掉后台定时访问测试")
                 .font(.title2.bold())
-            Text("主 App 配置 · 独立扩展执行 · 共享日志")
+            Text("DNS 代理扩展 · 不占 VPN 通道 · 共享日志")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -55,12 +55,13 @@ struct ContentView: View {
     private func statusCard(_ probe: BackgroundProbe) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             row("当前时间", probe.timeString(Date()))
-            row("后台常驻", probe.statusText(probe.vpnStatus))
+            row("后台常驻", probe.statusText())
+            row("共享目录", probe.groupAvailable ? "可用" : "不可用（全能签需勾选 App Group）")
             row("主 App", "PID \(probe.pid) · 启动 #\(probe.launchCount)")
             row("空白判定", probe.lastGapDescription)
             row("请求网址", probe.targetURLString)
-            if !probe.tunnelError.isEmpty {
-                Text(probe.tunnelError)
+            if !probe.proxyError.isEmpty {
+                Text(probe.proxyError)
                     .font(.caption2)
                     .foregroundStyle(.red)
                     .textSelection(.enabled)
@@ -137,7 +138,7 @@ struct ContentView: View {
                         startAt: startNow ? nil : startDate
                     )
                 }
-                Button("停止") { probe.stopTunnel() }
+                Button("停止") { probe.stopProxy() }
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.small)
@@ -180,9 +181,9 @@ struct ContentView: View {
 
     private func color(for line: String) -> Color {
         if line.contains("[ERR]") || line.contains("失败") { return .red }
-        if line.contains("[TUNNEL]") { return .green }
+        if line.contains("[DNS]") { return .green }
         if line.contains("[MANUAL]") { return .orange }
-        if line.contains("[BOOT]") { return .blue }
+        if line.contains("[BOOT]") || line.contains("[SHARE]") { return .blue }
         return .secondary
     }
 

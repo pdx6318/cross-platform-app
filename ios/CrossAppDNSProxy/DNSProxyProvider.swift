@@ -92,8 +92,8 @@ final class DNSProxyProvider: NEDNSProxyProvider {
         }
     }
 
-    private func forwardUDP(packet: Data, origin: NWEndpoint, to flow: NEAppProxyUDPFlow) {
-        let conn = NWConnection(to: NWEndpoint.hostPort(host: .init(upstreamDNS), port: 53), using: .udp)
+    private func forwardUDP(packet: Data, origin: Network.NWEndpoint, to flow: NEAppProxyUDPFlow) {
+        let conn = NWConnection(to: Network.NWEndpoint.hostPort(host: .init(upstreamDNS), port: 53), using: .udp)
         track(conn)
         conn.start(queue: queue)
         conn.send(content: packet, completion: .contentProcessed { [weak self] error in
@@ -113,7 +113,7 @@ final class DNSProxyProvider: NEDNSProxyProvider {
     }
 
     private func handleTCP(_ flow: NEAppProxyTCPFlow) {
-        let conn = NWConnection(to: NWEndpoint.hostPort(host: .init(upstreamDNS), port: 53), using: .tcp)
+        let conn = NWConnection(to: Network.NWEndpoint.hostPort(host: .init(upstreamDNS), port: 53), using: .tcp)
         track(conn)
         conn.stateUpdateHandler = { [weak self] state in
             guard let self = self else { return }

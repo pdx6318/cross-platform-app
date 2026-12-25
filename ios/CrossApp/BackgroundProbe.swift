@@ -59,11 +59,9 @@ final class BackgroundProbe: NSObject {
         lastGapDescription = detectGap()
         store.appendLine("主App", "BOOT", "主 App 启动 #\(launchCount) | \(lastGapDescription)")
         store.appendLine("主App", "SHARE", "日志通道 \(channelDescription)")
-        if !store.isGroupAvailable {
-            store.appendLine("主App", "SHARE", "App Group 探测: \(store.groupProbeDiagnostics())")
-        }
+        store.appendLine("主App", "SHARE", "App Group 探测: \(store.groupProbeDiagnostics())")
         store.appendLine("主App", "SHARE", store.signingDiagnostics())
-        store.appendLine("主App", "SHARE", "扩展 Bundle ID: \(tunnelBundleID)")
+        store.appendLine("主App", "SHARE", "扩展 Bundle ID: \(tunnelBundleID) | Build 6 (AppGroup 30909e)")
     }
 
     private func detectGap() -> String {

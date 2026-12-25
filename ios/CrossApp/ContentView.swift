@@ -3,8 +3,10 @@ import UIKit
 
 struct ContentView: View {
     @State private var urlText = ""
-    @State private var planHour = 12
-    @State private var planMinute = 0
+    @State private var intervalText = "30"
+    @State private var countText = "3"
+    @State private var startNow = true
+    @State private var startDate = Date().addingTimeInterval(120)
     @State private var showCopied = false
 
     var body: some View {
@@ -12,25 +14,24 @@ struct ContentView: View {
             let probe = BackgroundProbe.shared
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    header(probe)
+                    header()
 
                     Divider()
 
                     statusCard(probe)
-                    controls(probe)
+                    configCard(probe)
+                    actionButtons(probe)
 
                     Divider()
 
-                    logSection(title: "访问日志（[TASK] 自动 / [MANUAL] 手动 / [PLAN] 计划）",
-                               lines: probe.recentLines(tags: ["TASK", "MANUAL", "PLAN"], limit: 14))
-                    logSection(title: "心跳日志（每 15 秒）",
-                               lines: probe.recentLines(tags: ["HEART"], limit: 6))
-                    logSection(title: "启动 / 生命周期 / 错误",
-                               lines: probe.recentLines(tags: ["BOOT", "LIFE", "ERR"], limit: 10))
+                    logSection(title: "访问日志（[RUN] 定时 / [MANUAL] 手动）",
+                               lines: probe.recentLines(tags: ["RUN", "MANUAL"], limit: 20))
+                    logSection(title: "启动 / 配置 / 错误",
+                               lines: probe.recentLines(tags: ["BOOT", "LIFE", "ERR"], limit: 12))
 
                     Divider()
 
-                    Text("验证方法：① 填你要访问的目标网址并保存；② 设一个计划访问时间（或到点自己点「手动访问一次」）；③ 上划关闭本 App；④ 到点后重开，看「访问日志」里那个时间点有没有 [PLAN]/[MANUAL] 记录，并看 [BOOT] 的「距上次心跳」空白判定。若空白期无日志，说明进程已被系统终止。")
+                    Text("说明：本包已移除定位、音频、心跳与通知，仅在你设定的时间点按频率访问网页共 N 次。上划关闭后重开，看访问日志在计划时间段有没有 [RUN] 记录，以及 [BOOT] 的 PID 与空白判定。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -38,19 +39,19 @@ struct ContentView: View {
             }
         }
         .onAppear {
-            urlText = BackgroundProbe.shared.targetURLString
-            if let p = BackgroundProbe.shared.planTime {
-                planHour = p.hour
-                planMinute = p.minute
-            }
+            let p = BackgroundProbe.shared
+            urlText = p.targetURLString
+            intervalText = "\(p.intervalSeconds)"
+            countText = "\(p.totalCount)"
+            if let s = p.startAt { startDate = s }
         }
     }
 
-    private func header(_ probe: BackgroundProbe) -> some View {
+    private func header() -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("后台定时访问 · 日志探测")
+            Text("自定时访问网页")
                 .font(.title2.bold())
-            Text("静音音频 + 持续定位 + 后台任务 | 每 15 秒心跳 + 每 \(Int(probe.taskInterval)) 秒自动访问")
+            Text("设定开始时间 · 访问频率 · 访问次数 · 清晰日志")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -61,78 +62,88 @@ struct ContentView: View {
             row("当前时间", probe.timeString(Date()))
             row("进程", "\(probe.isBackgroundActive ? "后台" : "前台") · PID \(probe.pid) · 启动 #\(probe.launchCount)")
             row("空白判定", probe.lastGapDescription)
+            row("任务状态", probe.state.rawValue)
+            row("进度", "\(probe.completedCount) / \(probe.totalCount) 次 · 成功 \(probe.successCount) 失败 \(probe.failCount)")
+            row("下次触发", probe.nextRunAt.map { probe.timeString($0) } ?? "—")
+            row("最近结果", probe.lastRunResult)
             row("请求网址", probe.targetURLString)
-            row("最近心跳", "\(probe.timeString(probe.lastHeartbeat)) · 共 \(probe.heartbeatCount) 次")
-            row("访问统计", "共 \(probe.taskCount) 次 · 成功 \(probe.taskSuccessCount) · 失败 \(probe.taskFailCount)")
-            row("最近结果", probe.lastTaskResult)
-            if let plan = probe.planTime {
-                row("计划访问", String(format: "%02d:%02d（每天，需进程存活）", plan.hour, plan.minute))
-            }
         }
         .padding(12)
         .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
     }
 
-    private func controls(_ probe: BackgroundProbe) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+    private func configCard(_ probe: BackgroundProbe) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 6) {
                 Text("目标网址").font(.caption).foregroundStyle(.secondary)
-                HStack(spacing: 6) {
-                    TextField("https://www.baidu.com", text: $urlText)
-                        .textFieldStyle(.roundedBorder)
-                        .textInputAutocapitalization(.never)
-                        .keyboardType(.URL)
-                        .autocorrectionDisabled()
-                    Button("保存") { probe.targetURLString = urlText }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                }
+                TextField("https://6.16huixuan.com/", text: $urlText)
+                    .textFieldStyle(.roundedBorder)
+                    .textInputAutocapitalization(.never)
+                    .keyboardType(.URL)
+                    .autocorrectionDisabled()
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("计划访问时间（到点自动访问一次，日志 [PLAN]）")
-                    .font(.caption).foregroundStyle(.secondary)
-                HStack(spacing: 8) {
-                    Picker("时", selection: $planHour) {
-                        ForEach(0..<24, id: \.self) { Text(String(format: "%02d", $0)).tag($0) }
-                    }
-                    .pickerStyle(.menu)
-                    Text(":").foregroundStyle(.secondary)
-                    Picker("分", selection: $planMinute) {
-                        ForEach(0..<60, id: \.self) { Text(String(format: "%02d", $0)).tag($0) }
-                    }
-                    .pickerStyle(.menu)
-                    Button("设定") { probe.setPlan(hour: planHour, minute: planMinute) }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                    if probe.planTime != nil {
-                        Button("取消", role: .destructive) { probe.clearPlan() }
+                Text("访问频率（每多少秒一次）").font(.caption).foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    TextField("30", text: $intervalText)
+                        .textFieldStyle(.roundedBorder)
+                        .keyboardType(.numberPad)
+                        .frame(width: 80)
+                    Text("秒").font(.caption).foregroundStyle(.secondary)
+                    ForEach([10, 30, 60, 300], id: \.self) { v in
+                        Button("\(v)s") { intervalText = "\(v)" }
                             .buttonStyle(.bordered)
                             .controlSize(.small)
                     }
                 }
             }
 
+            VStack(alignment: .leading, spacing: 6) {
+                Text("总访问次数").font(.caption).foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    TextField("3", text: $countText)
+                        .textFieldStyle(.roundedBorder)
+                        .keyboardType(.numberPad)
+                        .frame(width: 80)
+                    Text("次").font(.caption).foregroundStyle(.secondary)
+                    ForEach([1, 3, 5, 10], id: \.self) { v in
+                        Button("\(v)") { countText = "\(v)" }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                    }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Toggle("立即开始（不勾选则按设定时间开始）", isOn: $startNow)
+                    .font(.caption)
+                if !startNow {
+                    DatePicker("开始时间", selection: $startDate, displayedComponents: .hourAndMinute)
+                        .font(.caption)
+                }
+            }
+        }
+        .padding(12)
+        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func actionButtons(_ probe: BackgroundProbe) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Button("手动访问一次 [MANUAL]") { probe.manualAccess() }
-                Button("通知权限") { probe.requestNotificationAuthorization() }
-                Button("测试通知") { probe.sendTestNotification() }
+                Button("启动定时") {
+                    probe.targetURLString = urlText
+                    probe.startSchedule(
+                        startAt: startNow ? nil : startDate,
+                        interval: Int(intervalText) ?? 30,
+                        count: Int(countText) ?? 3
+                    )
+                }
+                Button("停止") { probe.stopSchedule() }
+                Button("立即访问一次") { probe.runOnceManually() }
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.small)
-
-            HStack(spacing: 8) {
-                Text("自动间隔").font(.caption).foregroundStyle(.secondary)
-                Picker("自动间隔", selection: Binding(
-                    get: { Int(probe.taskInterval) },
-                    set: { probe.taskInterval = TimeInterval($0) }
-                )) {
-                    Text("15 秒").tag(15)
-                    Text("30 秒").tag(30)
-                    Text("60 秒").tag(60)
-                }
-                .pickerStyle(.segmented)
-            }
 
             HStack(spacing: 8) {
                 Button("复制完整日志") {
@@ -169,10 +180,9 @@ struct ContentView: View {
     }
 
     private func color(for line: String) -> Color {
-        if line.contains("[ERR]") || line.contains("失败") || line.contains("进程已终止") || line.contains("已被终止重启") { return .red }
-        if line.contains("[MANUAL]") || line.contains("[PLAN]") { return .orange }
-        if line.contains("[TASK]") { return .green }
-        if line.contains("[HEART]") { return .blue }
+        if line.contains("[ERR]") || line.contains("失败") || line.contains("已被终止重启") { return .red }
+        if line.contains("[MANUAL]") { return .orange }
+        if line.contains("[RUN]") { return .green }
         return .secondary
     }
 

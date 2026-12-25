@@ -81,21 +81,21 @@ final class DNSProxyProvider: NEDNSProxyProvider {
     }
 
     private func readUDP(_ flow: NEAppProxyUDPFlow) {
-        flow.readDatagrams { [weak self] datagrams, endpoints, error in
+        flow.readDatagrams { [weak self] pairs, error in
             guard let self = self else { return }
             if let error = error {
                 self.store.appendLine("DNS扩展", "ERR", "读取 DNS UDP 失败 | \(error.localizedDescription)")
                 return
             }
-            guard let datagrams = datagrams, let endpoints = endpoints else { return }
-            for (index, packet) in datagrams.enumerated() where index < endpoints.count {
-                self.forwardUDP(packet: packet, origin: endpoints[index], to: flow)
+            guard let pairs = pairs else { return }
+            for (packet, origin) in pairs {
+                self.forwardUDP(packet: packet, origin: origin, to: flow)
             }
             self.readUDP(flow)
         }
     }
 
-    private func forwardUDP(packet: Data, origin: NetworkExtension.NWEndpoint, to flow: NEAppProxyUDPFlow) {
+    private func forwardUDP(packet: Data, origin: Network.NWEndpoint, to flow: NEAppProxyUDPFlow) {
         let conn = NWConnection(to: Network.NWEndpoint.hostPort(host: .init(upstreamDNS), port: 53), using: .udp)
         track(conn)
         conn.start(queue: queue)
@@ -108,7 +108,7 @@ final class DNSProxyProvider: NEDNSProxyProvider {
             }
             conn.receive(minimumIncompleteLength: 1, maximumLength: 65535) { data, _, _, recvError in
                 if let data = data, recvError == nil {
-                    flow.writeDatagrams([data], sentBy: [origin]) { _ in }
+                    flow.writeDatagrams([(data, origin)]) { _ in }
                 }
                 self.untrack(conn)
             }

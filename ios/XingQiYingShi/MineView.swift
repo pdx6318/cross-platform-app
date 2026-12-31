@@ -1,8 +1,8 @@
 import SwiftUI
 
-// 我的页：青少年模式开关（默认开启）+ 本地说明，无任何登录/账号
+// 我的页：青少年模式开关（默认关闭）+ 本地说明，无任何登录/账号
 struct MineView: View {
-    @AppStorage("teenMode") private var teenMode = true
+    @AppStorage("teenMode") private var teenMode = false
 
     var body: some View {
         Form {

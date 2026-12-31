@@ -1,0 +1,52 @@
+name: Build Unsigned IPA
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Build app (unsigned, device SDK)
+        run: |
+          set -e
+          xcodebuild \
+            -project ios/XingQiYingShi.xcodeproj \
+            -target XingQiYingShi \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_ENTITLEMENTS="" \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            build
+
+      - name: Package unsigned IPA
+        run: |
+          set -e
+          APP_NAME=XingQiYingShi
+          VERSION=$(grep -m1 "MARKETING_VERSION" ios/XingQiYingShi.xcodeproj/project.pbxproj | sed 's/.*= \(.*\);/\1/' | tr -d ' ')
+          echo "IPA_VERSION=$VERSION" >> "$GITHUB_ENV"
+          mkdir -p build/Payload
+          cp -R "build/Build/Products/Release-iphoneos/$APP_NAME.app" build/Payload/
+          IPA_NAME="${APP_NAME}-${VERSION}.ipa"
+          cd build
+          zip -q -r "$IPA_NAME" Payload
+          echo "IPA_NAME=$IPA_NAME" >> "$GITHUB_ENV"
+          echo "Built: $IPA_NAME"
+          unzip -l "$IPA_NAME" | head -20
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: XingQiYingShi-${{ env.IPA_VERSION }}-unsigned
+          path: build/*.ipa
+          if-no-files-found: error

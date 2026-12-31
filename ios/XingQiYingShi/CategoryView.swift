@@ -22,7 +22,7 @@ struct CategoryView: View {
                             Text(t.typeName ?? "")
                                 .font(.system(size: 14, weight: selType?.id == t.id ? .bold : .regular))
                                 .padding(.horizontal, 12).padding(.vertical, 6)
-                                .background(selType?.id == t.id ? Color.red : Color.gray.opacity(0.12),
+                                .background(selType?.id == t.id ? Color.red : Color(.secondarySystemBackground),
                                             in: RoundedRectangle(cornerRadius: 14))
                                 .foregroundColor(selType?.id == t.id ? .white : .primary)
                         }
@@ -35,7 +35,7 @@ struct CategoryView: View {
 
             if loading && items.isEmpty { ProgressView().frame(maxHeight: .infinity) }
             else if let e = error, items.isEmpty {
-                Text(e).foregroundColor(.gray).frame(maxWidth: .infinity, maxHeight: .infinity)
+                Text(e).foregroundColor(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
                     let cols = [GridItem(.adaptive(minimum: 105), spacing: 10)]

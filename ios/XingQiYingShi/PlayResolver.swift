@@ -379,7 +379,7 @@ enum PlayResolver {
             if allowedSet.contains(scalar) {
                 out.unicodeScalars.append(scalar)
             } else {
-                for b in String(scalar).data(using: .utf8) ?? [] {
+                for b in String(scalar).data(using: .utf8) ?? Data() {
                     out += String(format: "%%%02X", b)
                 }
             }
@@ -428,7 +428,7 @@ enum PlayResolver {
             let ns = text as NSString
             let b64 = ns.substring(with: m.range(at: 1))
             if let d = Data(base64Encoded: b64), let s = String(data: d, encoding: .utf8),
-               let u = deepFindStreamURLInText(s) { return URL(string: u) }
+               let u = deepFindStreamURLInText(s) { return u }
         }
         return deepFindStreamURLInText(text)
     }

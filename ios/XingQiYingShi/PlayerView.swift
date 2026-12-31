@@ -13,7 +13,6 @@ struct PlayerView: UIViewControllerRepresentable {
         vc.player = player
         vc.videoGravity = .resizeAspect
         vc.showsPlaybackControls = true
-        vc.entersFullScreenIfPossible = true
         player.play()
         return vc
     }

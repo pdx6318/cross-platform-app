@@ -63,7 +63,7 @@ final class APIClient {
     }()
 
     private var teenMode: Bool {
-        UserDefaults.standard.object(forKey: "teenMode") as? Bool ?? true
+        UserDefaults.standard.object(forKey: "teenMode") as? Bool ?? false
     }
 
     private func headers() -> [String: String] {

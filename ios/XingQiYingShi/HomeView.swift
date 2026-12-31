@@ -31,7 +31,7 @@ struct HomeView: View {
                     ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if let e = error, rows.isEmpty {
                     VStack(spacing: 12) {
-                        Text(e).foregroundColor(.gray)
+                        Text(e).foregroundColor(.secondary)
                         Button("重试") { load() }
                             .buttonStyle(.borderedProminent)
                     }

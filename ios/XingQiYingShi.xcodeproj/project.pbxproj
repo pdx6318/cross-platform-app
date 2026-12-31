@@ -17,6 +17,7 @@
 		7A0000012E00000000000008 /* DetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A0000022E00000000000008 /* DetailView.swift */; };
 		7A0000012E00000000000009 /* MineView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A0000022E00000000000009 /* MineView.swift */; };
 		7A0000012E0000000000000A /* App.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A0000022E0000000000000A /* App.swift */; };
+		7A0000012E0000000000000C /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 7A0000022E0000000000000C /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -30,6 +31,7 @@
 		7A0000022E00000000000008 /* DetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DetailView.swift; sourceTree = "<group>"; };
 		7A0000022E00000000000009 /* MineView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MineView.swift; sourceTree = "<group>"; };
 		7A0000022E0000000000000A /* App.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App.swift; sourceTree = "<group>"; };
+		7A0000022E0000000000000C /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		7A0000022E0000000000000B /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		7A0000032E00000000000001 /* XingQiYingShi.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = XingQiYingShi.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
@@ -57,6 +59,7 @@
 			isa = PBXGroup;
 			children = (
 				7A0000022E0000000000000A /* App.swift */,
+				7A0000022E0000000000000C /* Assets.xcassets */,
 				7A0000022E00000000000001 /* API.swift */,
 				7A0000022E00000000000002 /* Models.swift */,
 				7A0000022E00000000000003 /* PlayResolver.swift */,
@@ -137,6 +140,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				7A0000012E0000000000000C /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

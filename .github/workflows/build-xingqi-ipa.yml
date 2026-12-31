@@ -14,6 +14,11 @@ jobs:
       - name: Show Xcode version
         run: xcodebuild -version
 
+      - name: Inspect project
+        run: |
+          plutil -lint ios/XingQiYingShi.xcodeproj/project.pbxproj
+          xcodebuild -list -project ios/XingQiYingShi.xcodeproj
+
       - name: Build app (unsigned, device SDK)
         run: |
           set -e
@@ -25,8 +30,6 @@ jobs:
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGN_IDENTITY="" \
-            CODE_SIGN_ENTITLEMENTS="" \
-            PROVISIONING_PROFILE_SPECIFIER="" \
             build
 
       - name: Package unsigned IPA

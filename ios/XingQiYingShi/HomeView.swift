@@ -1,6 +1,6 @@
 import SwiftUI
 
-// 首页：/main 聚合
+// 首页：安卓风红色顶栏 + /main 聚合
 struct HomeView: View {
     @State private var rows: [HomeRow] = []
     @State private var loading = false
@@ -8,27 +8,47 @@ struct HomeView: View {
     @State private var playing: VodItem?
 
     var body: some View {
-        Group {
-            if loading && rows.isEmpty {
-                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if let e = error, rows.isEmpty {
-                VStack(spacing: 12) {
-                    Text(e).foregroundColor(.gray)
-                    Button("重试") { load() }
-                        .buttonStyle(.borderedProminent)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                ScrollView {
-                    LazyVStack(spacing: 18) {
-                        ForEach(rows) { row in
-                            HomeRowView(row: row) { item in playing = item }
-                        }
+        VStack(spacing: 0) {
+            // 安卓版同款红色顶栏
+            HStack(spacing: 8) {
+                Image(systemName: "play.rectangle.fill")
+                    .font(.system(size: 20))
+                    .foregroundColor(.white)
+                Text("星期几影视")
+                    .font(.system(size: 19, weight: .bold))
+                    .foregroundColor(.white)
+                Spacer()
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 17))
+                    .foregroundColor(.white.opacity(0.9))
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(Color.red)
+
+            Group {
+                if loading && rows.isEmpty {
+                    ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if let e = error, rows.isEmpty {
+                    VStack(spacing: 12) {
+                        Text(e).foregroundColor(.gray)
+                        Button("重试") { load() }
+                            .buttonStyle(.borderedProminent)
                     }
-                    .padding(.vertical)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ScrollView {
+                        LazyVStack(spacing: 18) {
+                            ForEach(rows) { row in
+                                HomeRowView(row: row) { item in playing = item }
+                            }
+                        }
+                        .padding(.vertical)
+                    }
                 }
             }
         }
+        .toolbar(.hidden, for: .navigationBar)
         .background(
             NavigationLink(
                 destination: Group {
@@ -39,12 +59,7 @@ struct HomeView: View {
             )
             .hidden()
         )
-        .navigationTitle("首页")
         .onAppear { if rows.isEmpty { load() } }
-    }
-
-    @ViewBuilder private func dest(_ item: VodItem) -> some View {
-        DetailView(vodId: item.vodId, title: item.vodName ?? "")
     }
 
     private func load() {

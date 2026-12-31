@@ -31,7 +31,7 @@ struct HomeView: View {
         }
         .background(
             NavigationLink(
-                destination: {
+                destination: Group {
                     if let p = playing { DetailView(vodId: p.vodId, title: p.vodName ?? "") }
                 },
                 isActive: Binding(get: { playing != nil }, set: { if !$0 { playing = nil } }),

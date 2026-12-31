@@ -27,7 +27,8 @@ jobs:
             -target XingQiYingShi \
             -configuration Release \
             -sdk iphoneos \
-            -derivedDataPath build \
+            SYMROOT="$PWD/build/Products" \
+            OBJROOT="$PWD/build/Intermediates" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGN_IDENTITY="" \
             build
@@ -39,7 +40,7 @@ jobs:
           VERSION=$(grep -m1 "MARKETING_VERSION" ios/XingQiYingShi.xcodeproj/project.pbxproj | sed 's/.*= \(.*\);/\1/' | tr -d ' ')
           echo "IPA_VERSION=$VERSION" >> "$GITHUB_ENV"
           mkdir -p build/Payload
-          cp -R "build/Build/Products/Release-iphoneos/$APP_NAME.app" build/Payload/
+          cp -R "build/Products/Release-iphoneos/$APP_NAME.app" build/Payload/
           IPA_NAME="${APP_NAME}-${VERSION}.ipa"
           cd build
           zip -q -r "$IPA_NAME" Payload

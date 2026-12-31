@@ -87,6 +87,12 @@ struct VodListResp: Decodable {
         page = try? c.decode(Int.self, forKey: .page)
         pageCount = try? c.decode(Int.self, forKey: .pageCount)
     }
+
+    init(list: [VodItem]?, page: Int?, pageCount: Int?) {
+        self.list = list
+        self.page = page
+        self.pageCount = pageCount
+    }
 }
 
 struct Episode: Decodable, Identifiable, Hashable {

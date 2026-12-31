@@ -43,7 +43,8 @@ struct DetailView: View {
                             // 线路选择
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(spacing: 8) {
-                                    ForEach(Array(srcs.enumerated()), id: \.offset) { i, src in
+                                    ForEach(srcs.indices, id: \.self) { i in
+                                        let src = srcs[i]
                                         Button {
                                             selSource = i
                                         } label: {

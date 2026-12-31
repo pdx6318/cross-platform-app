@@ -30,9 +30,13 @@ struct HomeView: View {
             }
         }
         .background(
-            NavigationLink(item: $playing, destination: { item in
-                DetailView(vodId: item.vodId, title: item.vodName ?? "")
-            }, label: { EmptyView() })
+            NavigationLink(
+                destination: {
+                    if let p = playing { DetailView(vodId: p.vodId, title: p.vodName ?? "") }
+                },
+                isActive: Binding(get: { playing != nil }, set: { if !$0 { playing = nil } }),
+                label: { EmptyView() }
+            )
             .hidden()
         )
         .navigationTitle("首页")

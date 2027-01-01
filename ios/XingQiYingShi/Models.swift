@@ -125,8 +125,22 @@ struct VodSource: Decodable, Identifiable, Hashable {
     }
 }
 
+/// 栏目名称表（供「我的下载」按栏目分类显示；/types 返回同样的 type_id → type_name）
+enum CategoryNames {
+    static let builtin: [Int: String] = [
+        1: "电影", 2: "剧集", 3: "综艺", 4: "动漫", 5: "短剧",
+        6: "福利", 7: "传媒", 8: "吃瓜", 9: "午夜", 10: "热舞",
+        11: "直播", 12: "AI短剧", 13: "滴滴", 14: "嗒嗒",
+    ]
+    static func name(for id: Int?) -> String {
+        guard let id = id else { return "未分类" }
+        return builtin[id] ?? "栏目\(id)"
+    }
+}
+
 struct VodDetail: Decodable {
     let vodId: Int?
+    let typeId: Int?
     let vodName: String?
     let vodPic: String?
     let vodRemarks: String?
@@ -141,6 +155,7 @@ struct VodDetail: Decodable {
 
     enum CodingKeys: String, CodingKey {
         case vodId = "vod_id"
+        case typeId = "type_id"
         case vodName = "vod_name"
         case vodPic = "vod_pic"
         case vodRemarks = "vod_remarks"

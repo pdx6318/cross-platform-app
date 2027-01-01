@@ -231,14 +231,25 @@ final class HLSDownloader {
         for (idx, ref) in segRefs.enumerated() {
             if isCancelled() { return false }
             let su = resolveURL(base: playlistURL, ref: ref)
-            let (data, resp) = try await URLSession.shared.data(for: request(su, headers: headers))
-            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-                throw URLError(.badServerResponse)
+            // 单段失败重试（站点 CDN 偶发 403/超时，整单放弃代价过高）
+            var data: Data? = nil
+            for attempt in 0..<3 {
+                do {
+                    let (d, resp) = try await URLSession.shared.data(for: request(su, headers: headers))
+                    if let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode), !d.isEmpty {
+                        data = d
+                        break
+                    }
+                } catch { }
+                if attempt == 2 { throw URLError(.badServerResponse) }
+                if isCancelled() { return false }
+                try? await Task.sleep(nanoseconds: 500_000_000)
             }
-            var payload = data
+            guard let segData = data else { throw URLError(.badServerResponse) }
+            var payload = segData
             if let k = keyData {
                 let iv = keyIV ?? Data(hexString: String(format: "%032X", idx)) // 无 IV 时用媒体序号
-                if let dec = aesDecrypt(data, key: k, iv: iv) { payload = dec }
+                if let dec = aesDecrypt(segData, key: k, iv: iv) { payload = dec }
             }
             try fh.write(contentsOf: payload)
             onProgress(Double(idx + 1) / Double(total))
@@ -320,11 +331,12 @@ struct DownloadItem: Codable, Identifiable {
     var remoteURLString: String
     var kind: Kind = .file
     var headers: [String: String] = [:]
+    var cryptKey: String? = nil   // keymp4 加密流的解密密钥（hex）
     var progress: Double = 0
     var state: State = .downloading
     var localPath: String?
 
-    enum Kind: String, Codable { case file, hls }
+    enum Kind: String, Codable { case file, hls, keymp4 }
     enum State: String, Codable { case downloading = "下载中", done = "已完成", failed = "失败" }
 
     var remoteURL: URL { URL(string: remoteURLString) ?? URL(fileURLWithPath: "/dev/null") }
@@ -389,10 +401,19 @@ final class DownloadManager: ObservableObject {
 
     /// 发起下载。返回 nil=已开始；返回文案=拒绝原因（仅 Wi-Fi 限制等）
     @discardableResult
-    func start(vodId: Int, title: String, epName: String, url: URL, headers: [String: String] = [:]) -> String? {
+    func start(vodId: Int, title: String, epName: String, url: URL, headers: [String: String] = [:],
+               cryptKey: String? = nil) -> String? {
         let ep = Txt.clean(epName)
         let id = "\(vodId)_\(ep)"
-        if items.contains(where: { $0.id == id }) { return nil }
+        // 已存在：进行中/已完成不重复开；失败过的任务自动重新开始
+        if let idx = items.firstIndex(where: { $0.id == id }) {
+            if items[idx].state == .failed {
+                items.remove(at: idx)
+                persist()
+            } else {
+                return nil
+            }
+        }
         // 仅允许 Wi-Fi 下载（仅限制开启后新建的任务，已有任务不受影响）
         if UserDefaults.standard.object(forKey: "wifiOnlyDownload") == nil
             || UserDefaults.standard.bool(forKey: "wifiOnlyDownload") {
@@ -400,22 +421,30 @@ final class DownloadManager: ObservableObject {
                 return "当前为蜂窝网络，已开启「仅允许 Wi-Fi 下载」（可在 设置-播放下载 关闭）"
             }
         }
-        let isHLS = url.pathExtension.lowercased().contains("m3u8")
-            || url.absoluteString.contains(".m3u8")
+        let kind: Kind = cryptKey != nil ? .keymp4 : (isHLS(url) ? .hls : .file)
         let item = DownloadItem(id: id, vodId: vodId,
                                 title: Txt.clean(title),
                                 epName: ep,
                                 remoteURLString: url.absoluteString,
-                                kind: isHLS ? .hls : .file,
-                                headers: headers)
+                                kind: kind,
+                                headers: headers,
+                                cryptKey: cryptKey)
         items.insert(item, at: 0)
         persist()
-        if isHLS {
+        switch kind {
+        case .hls:
             startHLS(id: id, url: url, headers: headers)
-        } else {
+        case .keymp4:
+            startKeyMp4(id: id, url: url, headers: headers, keyHex: cryptKey ?? "")
+        case .file:
             startFile(id: id, url: url, headers: headers)
         }
         return nil
+    }
+
+    private func isHLS(_ url: URL) -> Bool {
+        url.pathExtension.lowercased().contains("m3u8")
+            || url.absoluteString.contains(".m3u8")
     }
 
     /// 重新下载失败的任务
@@ -460,6 +489,60 @@ final class DownloadManager: ObservableObject {
                 if ok {
                     self.markDone(id: id, location: dest)
                 } else if self.hlsCancelled[id] != true {
+                    self.fail(id)
+                }
+            }
+        }
+    }
+
+    /// keymp4 加密 mp4 下载：整集下载 → CENC 逐样本解密 → 明文 mp4 落盘
+    private func startKeyMp4(id: String, url: URL, headers: [String: String], keyHex: String) {
+        let dest = downloadDir().appendingPathComponent(safeName(id) + ".mp4")
+        Task.detached(priority: .utility) { [weak self] in
+            guard let self = self else { return }
+            let ok: Bool
+            do {
+                // 下载加密文件到临时 .enc
+                let encFile = self.downloadDir().appendingPathComponent(safeName(id) + ".enc")
+                try? FileManager.default.removeItem(at: encFile)
+                var req = URLRequest(url: url)
+                req.timeoutInterval = 60
+                for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
+                let (bytes, resp) = try await URLSession.shared.bytes(for: req)
+                guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                    throw APIError(message: "片源下载失败(\((resp as? HTTPURLResponse)?.statusCode ?? -1))")
+                }
+                let total = http.expectedContentLength
+                FileManager.default.createFile(atPath: encFile.path, contents: nil)
+                guard let fh = FileHandle(forWritingAtPath: encFile.path) else {
+                    throw APIError(message: "下载文件创建失败")
+                }
+                defer { try? fh.close() }
+                var written: Int64 = 0
+                for try await chunk in bytes {
+                    try fh.write(contentsOf: chunk)
+                    written += Int64(chunk.count)
+                    if total > 0 {
+                        let p = min(Double(written) / Double(total) * 0.9, 0.9)
+                        DispatchQueue.main.async { self.update(id) { $0.progress = p } }
+                    }
+                }
+                // 解密
+                _ = try KeyMp4Decryptor.decryptIfNeeded(at: encFile, keyHex: keyHex, dest: dest,
+                                                        onProgress: { p in
+                                                            DispatchQueue.main.async {
+                                                                self.update(id) { $0.progress = 0.9 + p * 0.1 }
+                                                            }
+                                                        })
+                try? FileManager.default.removeItem(at: encFile)
+                ok = FileManager.default.fileExists(atPath: dest.path)
+            } catch {
+                ok = false
+            }
+            DispatchQueue.main.async {
+                if ok {
+                    self.markDone(id: id, location: dest)
+                } else {
                     self.fail(id)
                 }
             }

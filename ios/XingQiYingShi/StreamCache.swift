@@ -10,6 +10,16 @@ final class StreamCache {
 
     private var inflight = [String: Task<URL, Error>]()
 
+    private init() {
+        // v0.1.9: 清掉 0.1.8 及之前遗留的 keymp4 解密缓存
+        // （旧版 moov 缩小后未修正 stco 偏移 → 产物按旧偏移取帧全部错位 → 黑屏只有进度条）
+        let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("KeyMp4Cache")
+        if let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) {
+            for f in files { try? FileManager.default.removeItem(at: f) }
+        }
+    }
+
     private func cacheDir() -> URL {
         var dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("KeyMp4Cache")

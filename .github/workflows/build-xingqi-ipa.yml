@@ -37,7 +37,7 @@ jobs:
         run: |
           set -e
           APP_NAME=XingQiYingShi
-          VERSION=$(grep -m1 "MARKETING_VERSION" ios/XingQiYingShi.xcodeproj/project.pbxproj | sed 's/.*= \(.*\);/\1/' | tr -d ' ')
+          VERSION=$(grep -m1 "MARKETING_VERSION" ios/XingQiYingShi.xcodeproj/project.pbxproj | sed 's/.*= \(.*\);/\1/' | tr -d ' \r')
           echo "IPA_VERSION=$VERSION" >> "$GITHUB_ENV"
           mkdir -p build/Payload
           cp -R "build/Products/Release-iphoneos/$APP_NAME.app" build/Payload/

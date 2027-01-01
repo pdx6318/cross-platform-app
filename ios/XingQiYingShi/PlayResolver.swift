@@ -16,15 +16,17 @@ struct ParserEntry: Decodable {
     let headers2: [HeaderKV]?
     let playerName: String?
     let playerDesc: String?
+    let noParseRule: String?   // 命中即直链播放（对齐安卓 fitNoParse）
 
     enum CodingKeys: String, CodingKey {
         case playerId = "player_id"
         case url, url2, enable, headers, headers2
         case playerName = "player_name"
         case playerDesc = "player_desc"
+        case noParseRule = "no_parse_rule"
     }
 
-    init(playerId: String?, url: String?, url2: String? = nil, enable: Int?, headers: [HeaderKV]? = nil, playerName: String? = nil) {
+    init(playerId: String?, url: String?, url2: String? = nil, enable: Int?, headers: [HeaderKV]? = nil, playerName: String? = nil, noParseRule: String? = nil) {
         self.playerId = playerId
         self.url = url
         self.url2 = url2
@@ -33,6 +35,7 @@ struct ParserEntry: Decodable {
         self.headers2 = nil
         self.playerName = playerName
         self.playerDesc = nil
+        self.noParseRule = noParseRule
     }
 
     init(from decoder: Decoder) throws {
@@ -45,6 +48,7 @@ struct ParserEntry: Decodable {
         headers2 = try? c.decode([HeaderKV].self, forKey: .headers2)
         playerName = try? c.decode(String.self, forKey: .playerName)
         playerDesc = try? c.decode(String.self, forKey: .playerDesc)
+        noParseRule = try? c.decode(String.self, forKey: .noParseRule)
     }
 
     static func flexInt(_ c: KeyedDecodingContainer<CodingKeys>, _ k: CodingKeys) -> Int? {
@@ -291,6 +295,23 @@ enum PlayResolver {
             return ResolvedMedia(url: u, headers: [:], keymp4Key: nil)
         }
         await PlayConfig.shared.loadIfNeeded()
+        let parser = PlayConfig.shared.parsers[playerId]
+
+        // no_parse_rule：episode url 命中规则（如 ".mp4,.m3u8"）即视为直链，不送解析（对齐安卓 fitNoParse）
+        if let rule = parser?.noParseRule, !rule.isEmpty {
+            let hit = rule.split(separator: ",").contains { seg in
+                let tok = seg.trimmingCharacters(in: .whitespaces)
+                return !tok.isEmpty && decoded.contains(tok)
+            }
+            if hit {
+                var cand = decoded
+                if cand.hasPrefix("//") { cand = "https:" + cand }
+                if let u = URL(string: cand),
+                   let scheme = u.scheme?.lowercased(), scheme == "http" || scheme == "https" {
+                    return ResolvedMedia(url: u, headers: headerMap(parser?.headers), keymp4Key: nil)
+                }
+            }
+        }
 
         var lastError: Error = APIError(message: "线路解析失败，请换一条线路")
 
@@ -301,7 +322,7 @@ enum PlayResolver {
         }
 
         // 普通 parser：url 模板优先，失败回退 url2（对齐安卓 parseNormalUrl 备用通道）
-        if let p = PlayConfig.shared.parsers[playerId], p.enable == 1 {
+        if let p = parser, p.enable == 1 {
             let hs = headerMap(p.headers)
             let hs2 = headerMap(p.headers2)
             if let u = p.url, !u.isEmpty {
@@ -324,8 +345,24 @@ enum PlayResolver {
         return m
     }
 
-    /// 请求解析接口：模板 %s ← 整个 episodes url（对齐安卓 String.format(parser.url, url)）
+    /// 解析请求（带重试）：短剧解析接口偶发超时/返回空 url，自动再试一次（对齐安卓端稳定表现）
     private static func fetchParse(_ tpl: String, param: String? = nil, headers: [String: String], appendType: Bool) async throws -> ResolvedMedia {
+        var lastError: Error = APIError(message: "线路暂无片源，请换一条线路")
+        for attempt in 0..<2 {
+            if attempt > 0 {
+                try? await Task.sleep(nanoseconds: 700_000_000)
+            }
+            do {
+                return try await fetchParseOnce(tpl, param: param, headers: headers, appendType: appendType)
+            } catch {
+                lastError = error
+            }
+        }
+        throw lastError
+    }
+
+    /// 请求解析接口：模板 %s ← 整个 episodes url（对齐安卓 String.format(parser.url, url)）
+    private static func fetchParseOnce(_ tpl: String, param: String? = nil, headers: [String: String], appendType: Bool) async throws -> ResolvedMedia {
         var raw = tpl
         if let param { raw = tpl.replacingOccurrences(of: "%s", with: param) }
         if appendType && !raw.lowercased().contains("type=") {
@@ -334,7 +371,7 @@ enum PlayResolver {
         guard let u = URL(string: raw) else { throw APIError(message: "线路地址无效") }
 
         var req = URLRequest(url: u)
-        req.timeoutInterval = 15
+        req.timeoutInterval = 20
         for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
         if headers["User-Agent"] == nil {
             req.setValue("Mozilla/5.0 (Linux; Android 12; Redmi K30) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36", forHTTPHeaderField: "User-Agent")
@@ -360,7 +397,11 @@ enum PlayResolver {
             let playHeaders = parseHeaderString(r.headers ?? "")
             if let pu = URL(string: urlStr.trimmingCharacters(in: .whitespacesAndNewlines)) {
                 let isKeymp4 = (r.type ?? "").lowercased() == "keymp4"
-                return ResolvedMedia(url: pu, headers: playHeaders, keymp4Key: isKeymp4 ? r.key : nil)
+                let key = (r.key ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                if isKeymp4 && key.isEmpty {
+                    throw APIError(message: "加密片源缺少密钥，请重试或换一条线路")
+                }
+                return ResolvedMedia(url: pu, headers: playHeaders, keymp4Key: isKeymp4 ? key : nil)
             }
         }
         // 兜底：从解密后的文本里正则提取直链

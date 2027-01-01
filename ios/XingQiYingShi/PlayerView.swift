@@ -133,6 +133,7 @@ struct FullScreenPlayer: View {
     let title: String
     let url: URL
     var headers: [String: String] = [:]
+    var hint: String? = nil
     var onEnded: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
 
@@ -141,6 +142,21 @@ struct FullScreenPlayer: View {
             Color.black.ignoresSafeArea()
             PlayerView(url: url, headers: headers, onEnded: onEnded)
                 .ignoresSafeArea()
+
+            // 自动衔接下一集时的加载提示（覆盖在黑屏上，不挡触摸）
+            if let hint = hint {
+                VStack(spacing: 8) {
+                    ProgressView().tint(.white)
+                    Text(hint)
+                        .font(.system(size: 13))
+                        .foregroundColor(.white.opacity(0.92))
+                        .multilineTextAlignment(.center)
+                }
+                .padding(.horizontal, 18).padding(.vertical, 12)
+                .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 12))
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                .allowsHitTesting(false)
+            }
 
             // 顶部返回条（半透明，覆盖在播放器上）
             HStack(spacing: 6) {

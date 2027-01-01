@@ -30,19 +30,8 @@ struct PosterImage: View {
                     .resizable()
                     .scaledToFill()
             } else if failed {
-                if let ch = (placeholderText ?? "").trimmingCharacters(in: .whitespacesAndNewlines).first {
-                    Text(String(ch))
-                        .font(.system(size: 30, weight: .bold))
-                        .foregroundColor(.white.opacity(0.85))
-                } else {
-                    Image(systemName: "photo")
-                        .font(.system(size: 22))
-                        .foregroundColor(.white.opacity(0.6))
-                }
-                // 点击重试
-                Color.clear
-                    .contentShape(Rectangle())
-                    .onTapGesture { failed = false; attempt += 1 }
+                // 封面缺失/服务端占位图 → 本地生成的花字封面（不再显示「封面暂时失效」白图）
+                TextPoster(title: placeholderText ?? "")
             }
         }
         .clipped()
@@ -53,6 +42,12 @@ struct PosterImage: View {
             loadTask = nil
         }
         .onChange(of: attempt) { _ in startLoad() }
+    }
+
+    /// 服务端整批共用的占位图（敏感栏目拿不到真实封面时下发同一张「封面暂时失效」图）
+    static func isServerPlaceholder(_ url: String) -> Bool {
+        let l = url.lowercased()
+        return l.contains("aigc_biz_no_login")
     }
 
     // 按名称首字生成稳定的暗色占位底色
@@ -70,7 +65,8 @@ struct PosterImage: View {
 
     private func load(gen: Int) async {
         let raw = urlString?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard !raw.isEmpty else { failed = true; return }
+        // 空地址或服务端统一的「封面暂时失效」占位图 → 直接本地生成封面，不去下载占位图
+        guard !raw.isEmpty, !PosterImage.isServerPlaceholder(raw) else { failed = true; return }
 
         // 候选：原样 + http→https 升级
         var candidates = [raw]
@@ -134,6 +130,81 @@ struct PosterImage: View {
         }
 
         if gen == attempt { failed = true }
+    }
+}
+
+// MARK: - 文字花字封面（无真实海报时本地生成：随标题配色稳定，不依赖网络）
+
+struct TextPoster: View {
+    let title: String
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = geo.size.width
+            let h = geo.size.height
+            let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            let seed = t.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xFFFF }
+            let hue = Double(seed % 360) / 360.0
+            let short = Self.headline(from: t)
+
+            ZStack {
+                LinearGradient(
+                    colors: [
+                        Color(hue: hue, saturation: 0.62, brightness: 0.56),
+                        Color(hue: (hue + 0.12).truncatingRemainder(dividingBy: 1.0), saturation: 0.72, brightness: 0.28),
+                    ],
+                    startPoint: .topLeading, endPoint: .bottomTrailing)
+
+                // 右上角装饰光斑，避免纯色单调
+                Circle()
+                    .fill(Color.white.opacity(0.10))
+                    .frame(width: max(w, h) * 0.9)
+                    .offset(x: w * 0.38, y: -h * 0.34)
+                Circle()
+                    .fill(Color.black.opacity(0.12))
+                    .frame(width: max(w, h) * 0.7)
+                    .offset(x: -w * 0.36, y: h * 0.42)
+
+                if t.isEmpty {
+                    Image(systemName: "film")
+                        .font(.system(size: min(w, h) * 0.28))
+                        .foregroundColor(.white.opacity(0.55))
+                } else {
+                    VStack(alignment: .leading, spacing: 3) {
+                        if !short.isEmpty {
+                            Text(short)
+                                .font(.system(size: max(12, min(w, h) * 0.20), weight: .heavy))
+                                .foregroundColor(.white)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.5)
+                                .shadow(color: .black.opacity(0.25), radius: 2, y: 1)
+                        }
+                        if h >= 110 {
+                            Text(t)
+                                .font(.system(size: max(9, min(w, h) * 0.085), weight: .medium))
+                                .foregroundColor(.white.opacity(0.85))
+                                .lineLimit(2)
+                                .multilineTextAlignment(.leading)
+                        }
+                    }
+                    .padding(max(6, min(w, h) * 0.085))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                }
+            }
+        }
+    }
+
+    /// 摘要大字：去掉常见前后缀与标点，最多 6 个字
+    private static func headline(from t: String) -> String {
+        var s = t
+        for sep in ["-", "－", "—", "_", "｜", "|", "：", ":"] {
+            if let r = s.range(of: sep), s.distance(from: s.startIndex, to: r.lowerBound) >= 2 {
+                s = String(s[..<r.lowerBound])
+                break
+            }
+        }
+        let cleaned = s.filter { !"「」『』【】《》()（）!！?？.,，。… ".contains($0) }
+        return String(cleaned.prefix(6))
     }
 }
 

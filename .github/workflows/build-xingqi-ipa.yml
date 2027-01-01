@@ -2,6 +2,11 @@ name: Build Unsigned IPA
 
 on:
   push:
+    paths-ignore:
+      - "live.txt"
+      - "live.m3u"
+      - "live_refresh.py"
+      - ".github/workflows/refresh-live.yml"
   workflow_dispatch:
 
 jobs:

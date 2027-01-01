@@ -111,8 +111,22 @@ enum KeyMp4Decryptor {
             throw error
         }
 
-        // 5. 重排文件：newMoov 替换旧 moov（moov 尺寸会因剥除 sinf/senc 变小）
+        // 5. 用 newMoov 原位替换旧 moov 区间（v0.1.9 修复黑屏根因）
+        //    剥除 sinf/senc 后 newMoov 比旧 moov 小，若直接拼接会让后面的 mdat 整体前移；
+        //    而 stco/co64 里存的是原始文件的绝对偏移 → AVPlayer 按旧偏移取帧全部错位 → 黑屏只有进度条。
+        //    因此在 newMoov 后补一个 free box 撑满旧 moov 区间：文件总长与原始文件完全一致，stco/co64 无需改动。
         let newMoov = rewriteMoov(moovParsed).serialize()
+        let oldMoovSize = Int(moovTop.size)
+        let pad = oldMoovSize - newMoov.count
+        guard pad == 0 || pad >= 8 else { throw APIError(message: "解密封装尺寸异常") }
+        var moovRegion = newMoov
+        if pad >= 8 {
+            var freeBox = Data()
+            freeBox.appendU32BE(UInt32(pad))
+            freeBox.append(contentsOf: [0x66, 0x72, 0x65, 0x65]) // "free"
+            freeBox.append(Data(count: pad - 8))
+            moovRegion.append(freeBox)
+        }
         let tmpURL = dest.deletingLastPathComponent().appendingPathComponent(dest.lastPathComponent + ".tmp")
         try? fm.removeItem(at: tmpURL)
         guard fm.createFile(atPath: tmpURL.path, contents: nil) else {
@@ -128,8 +142,8 @@ enum KeyMp4Decryptor {
         do {
             // [0, moovOffset)
             try copyRange(reader: updater, from: 0, length: moovTop.offset, writer: writer)
-            // 新 moov
-            try writer.write(contentsOf: newMoov)
+            // 新 moov（+ free 补齐，撑满旧 moov 区间，保证后续 mdat 偏移不变）
+            try writer.write(contentsOf: moovRegion)
             // [moovOffset + moovSize, fileSize)
             let suffixStart = moovTop.offset + moovTop.size
             try copyRange(reader: updater, from: suffixStart, length: fileSize - suffixStart, writer: writer)
@@ -631,6 +645,62 @@ enum KeyMp4Decryptor {
             if let ch = b.children, let r = findFirst(ch, where: pred) { return r }
         }
         return nil
+    }
+
+    // MARK: - 产物健康检查（旧版遗留的错位缓存自愈）
+
+    /// 检查本地已解密的 mp4 是否健康：首样本的首个 NAL 长度/类型必须合法。
+    /// 用于识别 0.1.8 及之前版本遗留的 stco 错位坏文件（moov 缩小未修正偏移 → 播放黑屏）。
+    static func isHealthyMP4(at url: URL) -> Bool {
+        guard let fh = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? fh.close() }
+        guard let fsizeRaw = try? fh.seekToEnd(), fsizeRaw > 64 else { return false }
+        let fsize = Int64(fsizeRaw)
+        // 扫顶层 box 找 moov
+        var moovBodyOff: Int64 = -1
+        var moovLen: Int64 = 0
+        var off: Int64 = 0
+        while off + 8 <= fsize {
+            try? fh.seek(toOffset: UInt64(off))
+            guard let hdr = try? fh.read(upToCount: 16), hdr.count >= 8,
+                  let s32 = hdr.rdU32(0) else { break }
+            var boxSize = Int64(s32)
+            let type = String(bytes: hdr[4..<8], encoding: .ascii) ?? "????"
+            var hdrSize: Int64 = 8
+            if boxSize == 1 {
+                guard hdr.count >= 16, let big = hdr.rdU64(8), big <= UInt64(Int64.max) else { break }
+                boxSize = Int64(big)
+                hdrSize = 16
+            } else if boxSize == 0 {
+                boxSize = fsize - off
+            }
+            guard boxSize >= hdrSize, off + boxSize <= fsize else { break }
+            if type == "moov" {
+                moovBodyOff = off + hdrSize
+                moovLen = boxSize - hdrSize
+                break
+            }
+            off += boxSize
+        }
+        guard moovBodyOff >= 0, moovLen > 0, moovLen <= 256 * 1024 * 1024 else { return false }
+        try? fh.seek(toOffset: UInt64(moovBodyOff))
+        guard let moovData = try? fh.read(upToCount: Int(moovLen)),
+              moovData.count == Int(moovLen) else { return false }
+        let children = parseBoxes(moovData, 0, moovData.count)
+        guard let stsz = findFirst(children, where: { $0.type == "stsz" })?.payload,
+              let stco = findFirst(children, where: { $0.type == "stco" })?.payload,
+              let fixed = stsz.rdU32(4), let cnt = stsz.rdU32(8), cnt > 0,
+              let nco = stco.rdU32(4), nco > 0, let firstOff = stco.rdU32(8) else { return false }
+        let s0 = fixed != 0 ? Int(fixed) : Int(stsz.rdU32(12) ?? 0)
+        guard s0 >= 12, Int64(firstOff) + 8 <= fsize else { return false }
+        try? fh.seek(toOffset: UInt64(firstOff))
+        guard let head = try? fh.read(upToCount: 8), head.count == 8,
+              let len = head.rdU32(0), let b4 = head.rdU8(4) else { return false }
+        let nalLen = Int(len)
+        guard nalLen >= 8, nalLen <= s0 else { return false }
+        let hevcType = Int((b4 >> 1) & 0x3F)
+        let avcType = Int(b4 & 0x1F)
+        return b4 < 0x80 && (hevcType <= 40 || (avcType >= 1 && avcType <= 23))
     }
 
     // MARK: - 小工具

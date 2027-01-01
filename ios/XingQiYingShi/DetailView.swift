@@ -1,5 +1,11 @@
 import SwiftUI
 
+/// 预取结果（下一集已解析并缓存解密完成）
+private struct PrefetchedEp {
+    let media: ResolvedMedia
+    let lineIdx: Int
+}
+
 // 播放会话：全屏播放器通过它订阅最新片源 / 标题 / 加载提示 / 播完回调
 // 根因：fullScreenCover 的内容闭包拿到的是打开全屏那一刻的详情页快照，换集后 @State 变了全屏里也不会刷新，
 // 所以 0.2.0 全屏里自动接下一集不生效；改用 ObservableObject 发布后，全屏内实时刷新并 .id 重建播放器。
@@ -11,6 +17,8 @@ final class PlaySession: ObservableObject {
     @Published var seq: Int = 0
     /// 当前集播完的回调（由 DetailView 注入，入参是播完的那一集 URL）
     var onEnded: ((URL) -> Void)?
+    /// 播放进度回调（0~1），用于播到一半时后台预缓存下一集
+    var onProgress: ((Double) -> Void)?
 }
 
 // 详情页：对齐安卓版布局——顶部内嵌 16:9 播放器，下方海报信息/导演主演/简介/线路 chips/选集网格
@@ -43,6 +51,10 @@ struct DetailView: View {
     @State private var reverseBatch = false
     @State private var batchProgress: String? = nil
     @State private var typeHint: Int? = nil
+    /// 半集预取：后台先把下一集解析并缓存解密好，播完即可瞬间衔接（key = Episode.id）
+    @State private var prefetched: [String: PrefetchedEp] = [:]
+    @State private var prefetchTask: Task<Void, Never>?
+    @State private var prefetchKey: String?
 
     /// - listNext：从分类列表页进入时带上的「当前影片之后的列表」，用于「播完后播放下一部」
     /// - typeId：栏目 id 提示（详情页 /detail 也带 type_id，这里作为兜底）
@@ -174,11 +186,17 @@ struct DetailView: View {
         .onAppear {
             // 播完回调统一走这里（内嵌/全屏都调它）；只接受「当前正在播的那一集」的结束事件
             session.onEnded = { endedURL in playNext(from: endedURL) }
+            session.onProgress = { maybePrefetchNext(progress: $0) }
             if detail == nil && error == nil { load() }
         }
         // 退出详情页兜底：暂停全部播放器（全屏播放打开时本回调也会触发，此时 showPlayer==true 跳过）
         .onDisappear {
-            if !showPlayer { PlayerRegistry.shared.pauseAll() }
+            if !showPlayer {
+                PlayerRegistry.shared.pauseAll()
+                resetPrefetch()
+                session.onEnded = nil
+                session.onProgress = nil
+            }
         }
     }
 
@@ -189,9 +207,11 @@ struct DetailView: View {
         if let cp = currentPlay {
             ZStack(alignment: .topTrailing) {
                 Color.black
+                // 不用 .id 重建：左上角系统全屏时重建 VC 会让系统全屏画面残留成黑屏，
+                // 改由 PlayerView.updateUIViewController 原地 replaceCurrentItem 无缝换集
                 PlayerView(url: cp.url, headers: cp.headers, paused: showPlayer,
-                           onEnded: { playNext(from: cp.url) })
-                    .id("\(cp.url.absoluteString)#\(session.seq)")
+                           onEnded: { playNext(from: $0) },
+                           onProgress: { if !showPlayer { maybePrefetchNext(progress: $0) } })
                 VStack(spacing: 8) {
                     Button {
                         // 打开全屏前同步标题/提示（全屏内读 session）
@@ -392,7 +412,9 @@ struct DetailView: View {
     }
 
     /// 解析状态同步到全屏提示（全屏里换集时显示「正在解析线路…」「正在缓存解密…」）
-    private func updateStatus(_ s: String?) {
+    /// silent=true 用于后台预取下一集，不干扰当前播放的提示
+    private func updateStatus(_ s: String?, silent: Bool = false) {
+        if silent { return }
         resolveStatus = s
         session.hint = s
     }
@@ -412,13 +434,18 @@ struct DetailView: View {
             resolveError = "当前为蜂窝网络，已开启「仅允许 Wi-Fi 播放」"
             return
         }
-        resolving = true
-        updateStatus("正在解析线路…")
         let startIdx = selSource
         // 记录这一集在「当前线路选集列表」里的位置（换线路解析后仍按同一位置取下一集）
         let pos = (startIdx >= 0 && startIdx < sources.count)
             ? (sources[startIdx].episodes?.firstIndex(where: { $0.id == ep.id }) ?? -1)
             : -1
+        // 半集预取命中：直接复用已解析并缓存解密好的片源，零等待无缝接下一集
+        if let hit = prefetched.removeValue(forKey: ep.id), hit.lineIdx == startIdx {
+            applyPlayed(ep: ep, pos: pos, media: hit.media, okIdx: hit.lineIdx)
+            return
+        }
+        resolving = true
+        updateStatus("正在解析线路…")
         Task { @MainActor in
             defer {
                 resolving = false
@@ -426,26 +453,7 @@ struct DetailView: View {
             }
             do {
                 let (media, okIdx) = try await resolveBest(ep: ep, startIdx: startIdx, decrypt: true)
-                currentEp = ep
-                currentEpPos = pos
-                currentPlay = media
-                selSource = okIdx
-                session.seq += 1
-                session.media = media
-                let epName = Txt.clean(ep.name)
-                session.title = epName.isEmpty ? showTitle : "\(showTitle) · \(epName)"
-                // 注意：不强制关全屏——全屏看到结尾自动衔接下一集时保持全屏，只换播放源
-                // 记录观看历史
-                HistoryStore.shared.record(vodId: vid,
-                                           title: showTitle,
-                                           pic: detail?.vodPic,
-                                           lineName: lineName(sources[selSource]),
-                                           epName: epName)
-                // 记住上次选择的线路（默认开启）
-                if UserDefaults.standard.object(forKey: "rememberLastLine") == nil
-                    || UserDefaults.standard.bool(forKey: "rememberLastLine") {
-                    UserDefaults.standard.set(sources[selSource].playerId ?? "", forKey: "lastLine_\(vid)")
-                }
+                applyPlayed(ep: ep, pos: pos, media: media, okIdx: okIdx)
             } catch {
                 resolveError = Txt.clean((error as? APIError)?.message ?? "线路解析失败，请换一条线路")
                 if showPlayer { showPlayer = false }
@@ -453,10 +461,68 @@ struct DetailView: View {
         }
     }
 
+    /// 开播落盘：统一更新内嵌与全屏播放会话、历史与线路记忆
+    private func applyPlayed(ep: Episode, pos: Int, media: ResolvedMedia, okIdx: Int) {
+        currentEp = ep
+        currentEpPos = pos
+        currentPlay = media
+        selSource = okIdx
+        session.seq += 1
+        session.media = media
+        let epName = Txt.clean(ep.name)
+        session.title = epName.isEmpty ? showTitle : "\(showTitle) · \(epName)"
+        session.hint = nil
+        // 注意：不强制关全屏——全屏看到结尾自动衔接下一集时保持全屏，只换播放源
+        HistoryStore.shared.record(vodId: vid,
+                                   title: showTitle,
+                                   pic: detail?.vodPic,
+                                   lineName: lineName(sources[selSource]),
+                                   epName: epName)
+        if UserDefaults.standard.object(forKey: "rememberLastLine") == nil
+            || UserDefaults.standard.bool(forKey: "rememberLastLine") {
+            UserDefaults.standard.set(sources[selSource].playerId ?? "", forKey: "lastLine_\(vid)")
+        }
+    }
+
+    /// 播到一半时后台预取并缓存解密下一集（不弹提示、不改当前线路、不打断当前播放）
+    private func maybePrefetchNext(progress: Double) {
+        guard progress >= 0.5, !resolving, prefetchTask == nil,
+              selSource >= 0, selSource < sources.count,
+              let eps = sources[selSource].episodes, eps.count > 1 else { return }
+        var pos = currentEpPos
+        if pos < 0 || pos >= eps.count {
+            pos = currentEp.flatMap { ce in eps.firstIndex(where: { $0.id == ce.id }) } ?? -1
+        }
+        guard pos >= 0, pos + 1 < eps.count else { return }
+        let next = eps[pos + 1]
+        guard next.url != nil, prefetched[next.id] == nil, prefetchKey != next.id else { return }
+        prefetchKey = next.id
+        let wantVod = vid
+        let lineIdx = selSource
+        prefetchTask = Task { @MainActor in
+            defer { prefetchTask = nil }
+            do {
+                let (media, okIdx) = try await resolveBest(ep: next, startIdx: lineIdx,
+                                                           decrypt: true, silent: true)
+                guard !Task.isCancelled, wantVod == self.vid else { return }
+                prefetched[next.id] = (media, okIdx)
+            } catch {
+                // 预取失败不打扰当前播放；到结尾时仍走正常解析/换线路流程
+            }
+        }
+    }
+
+    private func resetPrefetch() {
+        prefetchTask?.cancel()
+        prefetchTask = nil
+        prefetched.removeAll()
+        prefetchKey = nil
+    }
+
     /// 按线路顺序解析（当前线路优先），失败自动切换下一条
     /// - decrypt=true：播放场景，keymp4 加密流先缓存解密再返回本地文件
     /// - decrypt=false：下载场景，返回原始解析结果（含密钥），由 DownloadManager 下载并解密
-    private func resolveBest(ep: Episode, startIdx: Int, decrypt: Bool) async throws -> (ResolvedMedia, Int) {
+    private func resolveBest(ep: Episode, startIdx: Int, decrypt: Bool, silent: Bool = false) async throws -> (ResolvedMedia, Int) {
         guard let curRaw = ep.url, startIdx >= 0, startIdx < sources.count else {
             throw APIError(message: "该影片暂无可播放的选集")
         }
@@ -475,7 +541,7 @@ struct DetailView: View {
             if n > 0 {
                 // 总耗时兜底：避免线路多时逐条死等
                 if Date().timeIntervalSince(startedAt) > 35 { break }
-                updateStatus("线路不可用，自动切换到第 \(n + 1) 条线路…")
+                updateStatus("线路不可用，自动切换到第 \(n + 1) 条线路…", silent: silent)
             }
             let media: ResolvedMedia
             do {
@@ -487,7 +553,7 @@ struct DetailView: View {
             guard decrypt, let k = media.keymp4Key, !k.isEmpty else {
                 return (media, cand.idx)
             }
-            updateStatus("正在缓存解密，请稍候…")
+            updateStatus("正在缓存解密，请稍候…", silent: silent)
             do {
                 let local = try await StreamCache.shared.prepare(
                     url: media.url, headers: media.headers, keyHex: k,
@@ -535,6 +601,7 @@ struct DetailView: View {
 
     private func switchToFilm(_ item: VodItem) {
         showPlayer = false
+        resetPrefetch()
         vid = item.vodId
         vtitle = item.vodName ?? ""
         if let at = vnext.firstIndex(where: { $0.vodId == item.vodId }) {

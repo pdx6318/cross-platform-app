@@ -50,8 +50,13 @@ final class PlayerRegistry {
 }
 
 // 内嵌播放器 VC：屏蔽 AVPlayerViewController 自带的系统全屏入口（v0.2.8）
-// 只保留 App 右上角的自定义全屏按钮：那个全屏页带剧名 + 集数，且内嵌/全屏共用同一个播放器
-final class InlinePlayerVC: AVPlayerViewController {
+// 自定义全屏按钮由 DetailView 放在左上角；长按画面 2× 加速、按住下滑锁定 2×（v0.2.9）
+final class InlinePlayerVC: AVPlayerViewController, UIGestureRecognizerDelegate {
+    weak var session: PlaySession?
+    private var speedPress: UILongPressGestureRecognizer?
+    private var originalRate: Float?
+    private var speedBadge: UIButton?
+
     override func viewDidLoad() {
         super.viewDidLoad()
         // 私有开关双保险：部分 iOS 版本支持 setAllowsFullScreen:，直接禁用系统全屏
@@ -60,17 +65,110 @@ final class InlinePlayerVC: AVPlayerViewController {
             if responds(to: sel) { perform(sel, with: false) }
         }
         hideFullScreenControls()
+        setupSpeedPress()
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         hideFullScreenControls()
+        if let badge = speedBadge {
+            let w: CGFloat = 210
+            badge.frame = CGRect(x: max((view.bounds.width - w) / 2, 54), y: 14, width: w, height: 30)
+        }
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         hideFullScreenControls()
         DispatchQueue.main.async { [weak self] in self?.hideFullScreenControls() }
+        if session?.speedLocked == true { showSpeedBadge(locked: true) }
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        // 锁定态跨内嵌/全屏保留，只有临时长按才在离开时恢复
+        if session?.speedLocked != true { restoreSpeed() }
+    }
+
+    private func restoreSpeed() {
+        if let r = originalRate { player?.rate = r }
+        originalRate = nil
+        speedBadge?.isHidden = true
+    }
+
+    private func showSpeedBadge(locked: Bool) {
+        speedBadge?.setTitle(locked ? "2× 已锁定 · 点此恢复" : "2× 加速中 · 下滑锁定", for: .normal)
+        speedBadge?.isHidden = false
+    }
+
+    /// 点击提示条解除 2× 锁定，恢复原来的倍速
+    @objc private func unlockSpeed() {
+        session?.speedLocked = false
+        if let r = session?.speedOriginalRate, let p = player { p.rate = r }
+        originalRate = nil
+        speedBadge?.isHidden = true
+    }
+
+    // MARK: - 长按画面 2× 加速，按住下滑锁定 2×（有提示）
+    private func setupSpeedPress() {
+        let lp = UILongPressGestureRecognizer(target: self, action: #selector(handleSpeedPress(_:)))
+        lp.minimumPressDuration = 0.25
+        // 允许按住下滑足够距离来触发锁定，避免移动超过阈值被系统判为取消
+        lp.allowableMovement = 1000
+        lp.cancelsTouchesInView = false
+        lp.delegate = self
+        view.addGestureRecognizer(lp)
+        speedPress = lp
+
+        let badge = UIButton(type: .custom)
+        badge.titleLabel?.font = .systemFont(ofSize: 13, weight: .semibold)
+        badge.setTitleColor(.white, for: .normal)
+        badge.backgroundColor = UIColor.black.withAlphaComponent(0.68)
+        badge.layer.cornerRadius = 15
+        badge.clipsToBounds = true
+        badge.isHidden = true
+        badge.addTarget(self, action: #selector(unlockSpeed), for: .touchUpInside)
+        view.addSubview(badge)
+        speedBadge = badge
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        // 与系统的点按显示控制条等手势并存，不影响原有操作
+        return true
+    }
+
+    @objc private func handleSpeedPress(_ g: UILongPressGestureRecognizer) {
+        switch g.state {
+        case .began:
+            guard let p = player, p.rate > 0 else { return }
+            if session?.speedLocked == true {
+                showSpeedBadge(locked: true)
+                return
+            }
+            originalRate = p.rate
+            session?.speedOriginalRate = p.rate
+            p.rate = 2.0
+            showSpeedBadge(locked: false)
+        case .changed:
+            guard session?.speedLocked != true else { return }
+            let t = g.translation(in: view)
+            // 按住下滑超过 40pt 即锁定 2× 加速，松手不恢复
+            if t.y >= 40, abs(t.y) > abs(t.x) * 1.2 {
+                session?.speedLocked = true
+                originalRate = nil
+                player?.rate = 2.0
+                showSpeedBadge(locked: true)
+            }
+        case .ended, .cancelled, .failed:
+            if session?.speedLocked == true {
+                showSpeedBadge(locked: true)
+            } else {
+                restoreSpeed()
+            }
+        default:
+            break
+        }
     }
 
     /// 拦截系统全屏呈现（双击画面或残留手势触发时也不会进入黑屏系统全屏）
@@ -190,6 +288,7 @@ struct PlayerView: UIViewControllerRepresentable {
 
     func makeUIViewController(context: Context) -> InlinePlayerVC {
         let vc = InlinePlayerVC()
+        vc.session = session
         let player: AVPlayer
         if let s = session, let existing = s.player {
             player = existing

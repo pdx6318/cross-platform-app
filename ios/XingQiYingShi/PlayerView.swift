@@ -49,14 +49,56 @@ final class PlayerRegistry {
     }
 }
 
+// 倍速快进提示状态（对齐红果短剧：长按 2×，上滑锁定，锁定后下滑退出）
+enum SpeedHUDState: Equatable {
+    case none
+    case pressing
+    case locked
+}
+
+// 倍速提示：轻透胶囊 + 底部「2.0 倍速快进中」，不铺黑底挡画面；内嵌与全屏共用
+struct SpeedOverlay: View {
+    @ObservedObject var session: PlaySession
+    var compact = false
+
+    var body: some View {
+        Group {
+            if session.speedState != .none {
+                VStack(spacing: compact ? 6 : 10) {
+                    Spacer(minLength: 0)
+                    HStack(spacing: 6) {
+                        Image(systemName: session.speedState == .locked ? "chevron.down" : "chevron.up")
+                            .font(.system(size: 12, weight: .semibold))
+                        Text(session.speedState == .locked ? "下滑退出倍速" : "上滑锁定倍速")
+                    }
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 14).padding(.vertical, 7)
+                    .background(.white.opacity(0.22), in: Capsule())
+                    .shadow(color: .black.opacity(0.25), radius: 4, y: 1)
+                    HStack(spacing: 5) {
+                        Image(systemName: "forward.fill").font(.system(size: 11))
+                        Text("2.0").font(.system(size: 15, weight: .bold)).foregroundColor(.orange)
+                        Text("倍速快进中").font(.system(size: 14, weight: .medium)).foregroundColor(.white)
+                    }
+                    .shadow(color: .black.opacity(0.65), radius: 3, y: 1)
+                    .padding(.bottom, compact ? 6 : 14)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .allowsHitTesting(false)
+            }
+        }
+    }
+}
+
 // 内嵌播放器 VC：屏蔽 AVPlayerViewController 自带的系统全屏入口（v0.2.8）
-// 自定义全屏按钮由 DetailView 放在左上角；长按画面 2× 加速、按住下滑锁定 2×（v0.2.9）
+// 自定义全屏按钮由 DetailView 放在左上角；长按 2×、上滑锁定、锁定后下滑退出（v0.3.0 对齐红果）
 final class InlinePlayerVC: AVPlayerViewController, UIGestureRecognizerDelegate {
     weak var session: PlaySession?
     private var speedPress: UILongPressGestureRecognizer?
     private var originalRate: Float?
-    private var speedBadge: UIButton?
     private var pressStart: CGPoint = .zero
+    private var exitedBySwipe = false
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -72,17 +114,13 @@ final class InlinePlayerVC: AVPlayerViewController, UIGestureRecognizerDelegate 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         hideFullScreenControls()
-        if let badge = speedBadge {
-            let w: CGFloat = 210
-            badge.frame = CGRect(x: max((view.bounds.width - w) / 2, 54), y: 14, width: w, height: 30)
-        }
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         hideFullScreenControls()
         DispatchQueue.main.async { [weak self] in self?.hideFullScreenControls() }
-        if session?.speedLocked == true { showSpeedBadge(locked: true) }
+        if session?.speedLocked == true { session?.speedState = .locked }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -94,43 +132,19 @@ final class InlinePlayerVC: AVPlayerViewController, UIGestureRecognizerDelegate 
     private func restoreSpeed() {
         if let r = originalRate { player?.rate = r }
         originalRate = nil
-        speedBadge?.isHidden = true
+        session?.speedState = .none
     }
 
-    private func showSpeedBadge(locked: Bool) {
-        speedBadge?.setTitle(locked ? "2× 已锁定 · 点此恢复" : "2× 加速中 · 下滑锁定", for: .normal)
-        speedBadge?.isHidden = false
-    }
-
-    /// 点击提示条解除 2× 锁定，恢复原来的倍速
-    @objc private func unlockSpeed() {
-        session?.speedLocked = false
-        if let r = session?.speedOriginalRate, let p = player { p.rate = r }
-        originalRate = nil
-        speedBadge?.isHidden = true
-    }
-
-    // MARK: - 长按画面 2× 加速，按住下滑锁定 2×（有提示）
+    // MARK: - 长按画面 2× 加速，按住上滑锁定，锁定后下滑退出（红果逻辑）
     private func setupSpeedPress() {
         let lp = UILongPressGestureRecognizer(target: self, action: #selector(handleSpeedPress(_:)))
         lp.minimumPressDuration = 0.25
-        // 允许按住下滑足够距离来触发锁定，避免移动超过阈值被系统判为取消
+        // 允许按住上下滑动触发锁定/退出，避免移动超过阈值被系统判为取消
         lp.allowableMovement = 1000
         lp.cancelsTouchesInView = false
         lp.delegate = self
         view.addGestureRecognizer(lp)
         speedPress = lp
-
-        let badge = UIButton(type: .custom)
-        badge.titleLabel?.font = .systemFont(ofSize: 13, weight: .semibold)
-        badge.setTitleColor(.white, for: .normal)
-        badge.backgroundColor = UIColor.black.withAlphaComponent(0.68)
-        badge.layer.cornerRadius = 15
-        badge.clipsToBounds = true
-        badge.isHidden = true
-        badge.addTarget(self, action: #selector(unlockSpeed), for: .touchUpInside)
-        view.addSubview(badge)
-        speedBadge = badge
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
@@ -143,30 +157,43 @@ final class InlinePlayerVC: AVPlayerViewController, UIGestureRecognizerDelegate 
         switch g.state {
         case .began:
             guard let p = player, p.rate > 0 else { return }
+            exitedBySwipe = false
+            pressStart = g.location(in: view)
             if session?.speedLocked == true {
-                showSpeedBadge(locked: true)
+                session?.speedState = .locked
                 return
             }
-            pressStart = g.location(in: view)
             originalRate = p.rate
             session?.speedOriginalRate = p.rate
             p.rate = 2.0
-            showSpeedBadge(locked: false)
+            session?.speedState = .pressing
         case .changed:
-            guard session?.speedLocked != true else { return }
             let loc = g.location(in: view)
             let dy = loc.y - pressStart.y
             let dx = loc.x - pressStart.x
-            // 按住下滑超过 40pt 即锁定 2× 加速，松手不恢复
-            if dy >= 40, abs(dy) > abs(dx) * 1.2 {
+            if session?.speedLocked == true {
+                // 锁定态下滑退出倍速
+                if dy >= 40, abs(dy) > abs(dx) * 1.2 {
+                    session?.speedLocked = false
+                    if let r = session?.speedOriginalRate { player?.rate = r }
+                    originalRate = nil
+                    session?.speedState = .none
+                    exitedBySwipe = true
+                }
+            } else if dy <= -40, abs(dy) > abs(dx) * 1.2 {
+                // 临时 2× 态上滑锁定倍速，松手不恢复
                 session?.speedLocked = true
                 originalRate = nil
                 player?.rate = 2.0
-                showSpeedBadge(locked: true)
+                session?.speedState = .locked
             }
         case .ended, .cancelled, .failed:
+            if exitedBySwipe {
+                exitedBySwipe = false
+                return
+            }
             if session?.speedLocked == true {
-                showSpeedBadge(locked: true)
+                session?.speedState = .locked
             } else {
                 restoreSpeed()
             }
@@ -221,6 +248,8 @@ struct PlayerView: UIViewControllerRepresentable {
     var active = true
     var onEnded: ((URL) -> Void)? = nil
     var onProgress: ((Double) -> Void)? = nil
+    /// 每秒上报 (当前秒数, 总时长)，用于「继续观看」记住播放进度
+    var onTime: ((Double, Double) -> Void)? = nil
 
     final class Coord {
         var lastPaused = false
@@ -230,6 +259,7 @@ struct PlayerView: UIViewControllerRepresentable {
         var timeObserver: Any?
         var onEnded: ((URL) -> Void)?
         var onProgress: ((Double) -> Void)?
+        var onTime: ((Double, Double) -> Void)?
         var sharedPlayer: AVPlayer?
     }
     func makeCoordinator() -> Coord { Coord() }
@@ -287,7 +317,18 @@ struct PlayerView: UIViewControllerRepresentable {
             guard dur.isFinite, dur > 0 else { return }
             let p = min(max(time.seconds / dur, 0), 1)
             coord.onProgress?(p)
+            coord.onTime?(time.seconds, dur)
         }
+    }
+
+    /// 续播：新 item 就绪前应用上次保存的播放位置（内嵌/全屏两个 VC 只生效一次）
+    private func applyPendingSeek(session: PlaySession?, player: AVPlayer) {
+        guard let s = session, let sec = s.pendingSeek, sec > 1 else { return }
+        s.pendingSeek = nil
+        let dur = player.currentItem?.duration.seconds ?? 0
+        let target = (dur.isFinite && dur > 3) ? min(sec, dur - 1.5) : sec
+        player.seek(to: CMTime(seconds: max(target, 0), preferredTimescale: 600),
+                    toleranceBefore: .zero, toleranceAfter: .zero)
     }
 
     func makeUIViewController(context: Context) -> InlinePlayerVC {
@@ -315,6 +356,7 @@ struct PlayerView: UIViewControllerRepresentable {
         }
         context.coordinator.onEnded = onEnded
         context.coordinator.onProgress = onProgress
+        context.coordinator.onTime = onTime
         context.coordinator.lastURL = url
         context.coordinator.lastHeaders = headers
         context.coordinator.lastPaused = session == nil ? paused : false
@@ -326,6 +368,7 @@ struct PlayerView: UIViewControllerRepresentable {
         if context.coordinator.sharedPlayer == nil && session == nil {
             PlayerRegistry.shared.register(player)
         }
+        applyPendingSeek(session: session, player: player)
         if !context.coordinator.lastPaused { player.playImmediately(atRate: 1.0) }
         vc.hideFullScreenControls()
         return vc
@@ -335,6 +378,7 @@ struct PlayerView: UIViewControllerRepresentable {
         let coord = context.coordinator
         coord.onEnded = onEnded
         coord.onProgress = onProgress
+        coord.onTime = onTime
 
         if let s = session, let p = s.player {
             // 共享模式：只切换「哪个 VC 显示这个播放器」，绝不 pause，进度完全连续
@@ -352,6 +396,7 @@ struct PlayerView: UIViewControllerRepresentable {
                 attachEndObserver(item: newItem, context: context)
                 applyPlaybackOptions(player: p, item: newItem)
                 p.replaceCurrentItem(with: newItem)
+                applyPendingSeek(session: session, player: p)
                 p.playImmediately(atRate: 1.0)
             }
             return
@@ -403,9 +448,13 @@ struct FullScreenPlayer: View {
             if let m = session.media {
                 PlayerView(url: m.url, headers: m.headers, session: session, active: true,
                            onEnded: { session.onEnded?($0) },
-                           onProgress: { session.onProgress?($0) })
+                           onProgress: { session.onProgress?($0) },
+                           onTime: { session.onTime?($0, $1) })
                     .ignoresSafeArea()
             }
+
+            // 倍速快进提示（SwiftUI 层，全屏长按必定可见，轻透不挡画面）
+            SpeedOverlay(session: session)
 
             // 自动衔接下一集时的加载提示（覆盖在黑屏上，不挡触摸）
             if let hint = session.hint {

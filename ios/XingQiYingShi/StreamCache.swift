@@ -65,11 +65,21 @@ final class StreamCache {
             }
             defer { try? fh.close() }
             var written: Int64 = 0
-            for try await chunk in bytes.chunks(ofCount: 262144) {
-                try fh.write(contentsOf: Data(chunk))
-                written += Int64(chunk.count)
-                if total > 0 { onProgress(min(Double(written) / Double(total), 1.0)) }
+            var pending = Data()
+            for try await b in bytes {
+                pending.append(b)
+                if pending.count >= 262144 {
+                    try fh.write(contentsOf: pending)
+                    written += Int64(pending.count)
+                    if total > 0 { onProgress(min(Double(written) / Double(total), 1.0)) }
+                    pending.removeAll(keepingCapacity: true)
+                }
             }
+            if !pending.isEmpty {
+                try fh.write(contentsOf: pending)
+                written += Int64(pending.count)
+            }
+            if total > 0 { onProgress(1.0) }
 
             // CENC 解密重封装
             let plain = try KeyMp4Decryptor.decryptIfNeeded(at: encFile, keyHex: keyHex, dest: dest,

@@ -431,6 +431,18 @@ final class DownloadManager: ObservableObject {
                                 cryptKey: cryptKey)
         items.insert(item, at: 0)
         persist()
+        // 本地文件（如已解密缓存）直接复制入库，不再走网络下载
+        if url.isFileURL {
+            let dest = downloadDir().appendingPathComponent(safeName(id) + ".mp4")
+            do {
+                try? FileManager.default.removeItem(at: dest)
+                try FileManager.default.copyItem(at: url, to: dest)
+                markDone(id: id, location: dest)
+            } catch {
+                fail(id)
+            }
+            return nil
+        }
         switch kind {
         case .hls:
             startHLS(id: id, url: url, headers: headers)
@@ -452,7 +464,7 @@ final class DownloadManager: ObservableObject {
         items.removeAll { $0.id == item.id }
         persist()
         _ = start(vodId: item.vodId, title: item.title, epName: item.epName,
-                  url: item.remoteURL, headers: item.headers)
+                  url: item.remoteURL, headers: item.headers, cryptKey: item.cryptKey)
     }
 
     private func startFile(id: String, url: URL, headers: [String: String]) {
@@ -500,11 +512,13 @@ final class DownloadManager: ObservableObject {
         let dest = downloadDir().appendingPathComponent(safeName(id) + ".mp4")
         Task.detached(priority: .utility) { [weak self] in
             guard let self = self else { return }
-            let ok: Bool
+            var ok = false
             do {
                 // 下载加密文件到临时 .enc
                 let encFile = self.downloadDir().appendingPathComponent(safeName(id) + ".enc")
                 try? FileManager.default.removeItem(at: encFile)
+                defer { try? FileManager.default.removeItem(at: encFile) }
+
                 var req = URLRequest(url: url)
                 req.timeoutInterval = 60
                 for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
@@ -517,39 +531,45 @@ final class DownloadManager: ObservableObject {
                 guard let fh = FileHandle(forWritingAtPath: encFile.path) else {
                     throw APIError(message: "下载文件创建失败")
                 }
-                defer { try? fh.close() }
                 var written: Int64 = 0
                 var pending = Data()
-                for try await b in bytes {
-                    pending.append(b)
-                    if pending.count >= 262144 {
+                do {
+                    for try await b in bytes {
+                        pending.append(b)
+                        if pending.count >= 262144 {
+                            try fh.write(contentsOf: pending)
+                            written += Int64(pending.count)
+                            if total > 0 {
+                                let p = min(Double(written) / Double(total) * 0.9, 0.9)
+                                DispatchQueue.main.async { self.update(id) { $0.progress = p } }
+                            }
+                            pending.removeAll(keepingCapacity: true)
+                        }
+                    }
+                    if !pending.isEmpty {
                         try fh.write(contentsOf: pending)
                         written += Int64(pending.count)
-                        if total > 0 {
-                            let p = min(Double(written) / Double(total) * 0.9, 0.9)
-                            DispatchQueue.main.async { self.update(id) { $0.progress = p } }
-                        }
-                        pending.removeAll(keepingCapacity: true)
                     }
+                    try? fh.close()
+                } catch {
+                    try? fh.close()
+                    throw error
                 }
-                if !pending.isEmpty {
-                    try fh.write(contentsOf: pending)
-                    written += Int64(pending.count)
-                }
+                guard written > 0 else { throw APIError(message: "片源下载为空") }
                 if total > 0 {
                     DispatchQueue.main.async { self.update(id) { $0.progress = 0.9 } }
                 }
-                // 解密
+                // 解密（流式，失败会抛错而不会越界崩溃）
                 _ = try KeyMp4Decryptor.decryptIfNeeded(at: encFile, keyHex: keyHex, dest: dest,
                                                         onProgress: { p in
                                                             DispatchQueue.main.async {
                                                                 self.update(id) { $0.progress = 0.9 + p * 0.1 }
                                                             }
                                                         })
-                try? FileManager.default.removeItem(at: encFile)
                 ok = FileManager.default.fileExists(atPath: dest.path)
             } catch {
                 ok = false
+                try? FileManager.default.removeItem(at: dest)
             }
             DispatchQueue.main.async {
                 if ok {

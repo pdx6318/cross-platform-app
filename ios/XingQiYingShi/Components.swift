@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-// MARK: - 海报加载器（自定义 URLSession：带 UA、重试、内存缓存，替代 AsyncImage）
+// MARK: - 海报加载器（自定义 URLSession：多 UA 回退、http→https 升级、Referer、自动重试、内存缓存）
 
 final class PosterImageCache {
     static let shared = PosterImageCache()
@@ -17,6 +17,7 @@ struct PosterImage: View {
     @State private var image: UIImage?
     @State private var failed = false
     @State private var attempt = 0
+    @State private var loadTask: Task<Void, Never>?
 
     var body: some View {
         ZStack {
@@ -33,39 +34,87 @@ struct PosterImage: View {
             }
         }
         .accessibilityHidden(true)
-        .task(id: "\(urlString ?? "")#\(attempt)") { await load() }
+        .onAppear { startLoad() }
+        .onDisappear {
+            loadTask?.cancel()
+            loadTask = nil
+        }
+        .onChange(of: attempt) { _ in startLoad() }
     }
 
-    private func load() async {
-        guard let s = urlString?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !s.isEmpty, let url = URL(string: s) else {
-            failed = true
-            return
+    private func startLoad() {
+        guard image == nil, !failed else { return }
+        loadTask?.cancel()
+        let gen = attempt
+        loadTask = Task { await load(gen: gen) }
+    }
+
+    private func load(gen: Int) async {
+        let raw = urlString?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !raw.isEmpty else { failed = true; return }
+
+        // 候选：原样 + http→https 升级
+        var candidates = [raw]
+        if raw.lowercased().hasPrefix("http://") {
+            candidates.append(raw.replacingOccurrences(of: "http://", with: "https://"))
         }
-        if let c = PosterImageCache.shared.get(url) {
-            image = c
-            return
-        }
-        image = nil
-        failed = false
-        // 两次尝试：首次带浏览器 UA，重试带 iOS 默认 UA（部分 CDN 校验 UA）
-        let agents = [
-            "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
-            nil,
-        ]
-        for ua in agents {
-            var req = URLRequest(url: url)
-            req.timeoutInterval = 15
-            if let ua { req.setValue(ua, forHTTPHeaderField: "User-Agent") }
-            if let (data, resp) = try? await URLSession.shared.data(for: req),
-               let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-               let img = UIImage(data: data) {
-                PosterImageCache.shared.set(url, img)
-                self.image = img
+
+        // 缓存命中
+        for c in candidates {
+            if let url = URL(string: c), let hit = PosterImageCache.shared.get(url) {
+                image = hit
                 return
             }
         }
-        failed = true
+
+        image = nil
+        failed = false
+
+        // UA 顺序：先安卓 okhttp（部分图床只放行移动 App UA），再 iOS 浏览器 UA
+        let agents: [String?] = [
+            "okhttp/4.9.0",
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
+            nil,
+        ]
+
+        for c in candidates {
+            guard let url = URL(string: c) else { continue }
+            for ua in agents {
+                if Task.isCancelled { return }
+                var req = URLRequest(url: url)
+                req.timeoutInterval = 20
+                req.setValue("image/*,*/*", forHTTPHeaderField: "Accept")
+                if let ua { req.setValue(ua, forHTTPHeaderField: "User-Agent") }
+                do {
+                    let (data, resp) = try await URLSession.shared.data(for: req)
+                    if let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+                       let img = UIImage(data: data) {
+                        PosterImageCache.shared.set(url, img)
+                        if gen == attempt { self.image = img }
+                        return
+                    }
+                } catch {
+                    if Task.isCancelled { return }
+                }
+            }
+            // 带 Referer 兜底（部分图床校验来源）
+            if Task.isCancelled { return }
+            if let url = URL(string: c) {
+                var req = URLRequest(url: url)
+                req.timeoutInterval = 20
+                req.setValue("okhttp/4.9.0", forHTTPHeaderField: "User-Agent")
+                req.setValue("https://nn.123xiangshang.com:35620/", forHTTPHeaderField: "Referer")
+                if let (data, resp) = try? await URLSession.shared.data(for: req),
+                   let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+                   let img = UIImage(data: data) {
+                    PosterImageCache.shared.set(url, img)
+                    if gen == attempt { self.image = img }
+                    return
+                }
+            }
+        }
+
+        if gen == attempt { failed = true }
     }
 }
 

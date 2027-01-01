@@ -49,11 +49,12 @@ final class PlayerRegistry {
     }
 }
 
-// 倍速快进提示状态（对齐红果短剧：长按 2×，上滑锁定，锁定后下滑退出）
+// 倍速快进提示状态（对齐红果短剧：长按 2×，上滑锁定，锁定后下滑，松手才退出）
 enum SpeedHUDState: Equatable {
     case none
     case pressing
     case locked
+    case pendingExit
 }
 
 // 倍速提示：轻透胶囊 + 底部「2.0 倍速快进中」，不铺黑底挡画面；内嵌与全屏共用
@@ -61,15 +62,27 @@ struct SpeedOverlay: View {
     @ObservedObject var session: PlaySession
     var compact = false
 
+    private var hintText: String {
+        switch session.speedState {
+        case .locked: return "下滑退出倍速"
+        case .pendingExit: return "松手退出倍速"
+        default: return "上滑锁定倍速"
+        }
+    }
+
+    private var hintIcon: String {
+        session.speedState == .pressing ? "chevron.up" : "chevron.down"
+    }
+
     var body: some View {
         Group {
             if session.speedState != .none {
                 VStack(spacing: compact ? 6 : 10) {
                     Spacer(minLength: 0)
                     HStack(spacing: 6) {
-                        Image(systemName: session.speedState == .locked ? "chevron.down" : "chevron.up")
+                        Image(systemName: hintIcon)
                             .font(.system(size: 12, weight: .semibold))
-                        Text(session.speedState == .locked ? "下滑退出倍速" : "上滑锁定倍速")
+                        Text(hintText)
                     }
                     .font(.system(size: 13, weight: .medium))
                     .foregroundColor(.white)
@@ -92,13 +105,14 @@ struct SpeedOverlay: View {
 }
 
 // 内嵌播放器 VC：屏蔽 AVPlayerViewController 自带的系统全屏入口（v0.2.8）
-// 自定义全屏按钮由 DetailView 放在左上角；长按 2×、上滑锁定、锁定后下滑退出（v0.3.0 对齐红果）
+// 自定义全屏按钮由 DetailView 放在左上角；长按 2×、上滑锁定、锁定后下滑、松手退出（v0.3.1）
 final class InlinePlayerVC: AVPlayerViewController, UIGestureRecognizerDelegate {
     weak var session: PlaySession?
     private var speedPress: UILongPressGestureRecognizer?
     private var originalRate: Float?
     private var pressStart: CGPoint = .zero
-    private var exitedBySwipe = false
+    /// 锁定态已下滑到退出阈值，等待松手后才真正恢复原速
+    private var pendingExitBySwipe = false
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -125,6 +139,8 @@ final class InlinePlayerVC: AVPlayerViewController, UIGestureRecognizerDelegate 
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        // 尚未松手就已离开页面：按松手处理待退出状态
+        if pendingExitBySwipe { commitExitBySwipe() }
         // 锁定态跨内嵌/全屏保留，只有临时长按才在离开时恢复
         if session?.speedLocked != true { restoreSpeed() }
     }
@@ -135,7 +151,16 @@ final class InlinePlayerVC: AVPlayerViewController, UIGestureRecognizerDelegate 
         session?.speedState = .none
     }
 
-    // MARK: - 长按画面 2× 加速，按住上滑锁定，锁定后下滑退出（红果逻辑）
+    /// 松手后才真正退出 2× 锁定，恢复原来的倍速
+    private func commitExitBySwipe() {
+        pendingExitBySwipe = false
+        session?.speedLocked = false
+        if let r = session?.speedOriginalRate { player?.rate = r }
+        originalRate = nil
+        session?.speedState = .none
+    }
+
+    // MARK: - 长按画面 2× 加速，按住上滑锁定，锁定后下滑、松手才退出（红果逻辑 v0.3.1）
     private func setupSpeedPress() {
         let lp = UILongPressGestureRecognizer(target: self, action: #selector(handleSpeedPress(_:)))
         lp.minimumPressDuration = 0.25
@@ -157,7 +182,7 @@ final class InlinePlayerVC: AVPlayerViewController, UIGestureRecognizerDelegate 
         switch g.state {
         case .began:
             guard let p = player, p.rate > 0 else { return }
-            exitedBySwipe = false
+            pendingExitBySwipe = false
             pressStart = g.location(in: view)
             if session?.speedLocked == true {
                 session?.speedState = .locked
@@ -171,25 +196,29 @@ final class InlinePlayerVC: AVPlayerViewController, UIGestureRecognizerDelegate 
             let loc = g.location(in: view)
             let dy = loc.y - pressStart.y
             let dx = loc.x - pressStart.x
+            let isVertical = abs(dy) > abs(dx) * 1.2
             if session?.speedLocked == true {
-                // 锁定态下滑退出倍速
-                if dy >= 40, abs(dy) > abs(dx) * 1.2 {
-                    session?.speedLocked = false
-                    if let r = session?.speedOriginalRate { player?.rate = r }
-                    originalRate = nil
-                    session?.speedState = .none
-                    exitedBySwipe = true
+                // 锁定态下滑：只做「待退出」提示，倍速仍保持 2×，松手才恢复原速
+                if dy >= 40 && isVertical {
+                    pendingExitBySwipe = true
+                    session?.speedState = .pendingExit
+                } else if pendingExitBySwipe {
+                    // 手指滑回阈值内则取消退出，继续保持锁定 2×
+                    pendingExitBySwipe = false
+                    session?.speedState = .locked
                 }
-            } else if dy <= -40, abs(dy) > abs(dx) * 1.2 {
+            } else if dy <= -40 && isVertical {
                 // 临时 2× 态上滑锁定倍速，松手不恢复
                 session?.speedLocked = true
                 originalRate = nil
                 player?.rate = 2.0
                 session?.speedState = .locked
+            } else {
+                session?.speedState = .pressing
             }
         case .ended, .cancelled, .failed:
-            if exitedBySwipe {
-                exitedBySwipe = false
+            if pendingExitBySwipe {
+                commitExitBySwipe()
                 return
             }
             if session?.speedLocked == true {
@@ -321,14 +350,42 @@ struct PlayerView: UIViewControllerRepresentable {
         }
     }
 
-    /// 续播：新 item 就绪前应用上次保存的播放位置（内嵌/全屏两个 VC 只生效一次）
+    /// 续播：等 item 就绪后精确 seek 到上次播放秒数，并在 seek 完成后强制起播（v0.3.1）
+    /// 旧版在 item 尚未加载 duration 时同步 seek，导致 seek 排队后停在暂停态
     private func applyPendingSeek(session: PlaySession?, player: AVPlayer) {
         guard let s = session, let sec = s.pendingSeek, sec > 1 else { return }
         s.pendingSeek = nil
-        let dur = player.currentItem?.duration.seconds ?? 0
-        let target = (dur.isFinite && dur > 3) ? min(sec, dur - 1.5) : sec
-        player.seek(to: CMTime(seconds: max(target, 0), preferredTimescale: 600),
-                    toleranceBefore: .zero, toleranceAfter: .zero)
+        s.resumeApplying = true
+        let item = player.currentItem
+        let rate: Float = (s.speedLocked == true) ? 2.0 : 1.0
+        Task { @MainActor in
+            var dur: Double = 0
+            if let it = item {
+                dur = (try? await it.asset.load(.duration).seconds) ?? 0
+            }
+            guard let it = item, it === player.currentItem else {
+                s.resumeApplying = false
+                player.playImmediately(atRate: rate)
+                return
+            }
+            let target = (dur.isFinite && dur > 3) ? min(max(sec, 0), dur - 1.5) : max(sec, 0)
+            let tm = CMTime(seconds: target, preferredTimescale: 600)
+            player.seek(to: tm, toleranceBefore: .zero, toleranceAfter: .zero) { [weak s] _ in
+                Task { @MainActor in
+                    guard let s = s else { return }
+                    s.resumeApplying = false
+                    if player.currentItem === it {
+                        player.playImmediately(atRate: s.speedLocked ? 2.0 : rate)
+                    }
+                }
+            }
+            // 兜底：部分格式 seek completion 迟迟不回时，2.5 秒后强制起播
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak s] in
+                guard let s = s, s.resumeApplying else { return }
+                s.resumeApplying = false
+                player.playImmediately(atRate: rate)
+            }
+        }
     }
 
     func makeUIViewController(context: Context) -> InlinePlayerVC {
@@ -368,8 +425,9 @@ struct PlayerView: UIViewControllerRepresentable {
         if context.coordinator.sharedPlayer == nil && session == nil {
             PlayerRegistry.shared.register(player)
         }
+        let isResume = (session?.pendingSeek ?? 0) > 1
         applyPendingSeek(session: session, player: player)
-        if !context.coordinator.lastPaused { player.playImmediately(atRate: 1.0) }
+        if !isResume, !context.coordinator.lastPaused { player.playImmediately(atRate: 1.0) }
         vc.hideFullScreenControls()
         return vc
     }
@@ -396,8 +454,9 @@ struct PlayerView: UIViewControllerRepresentable {
                 attachEndObserver(item: newItem, context: context)
                 applyPlaybackOptions(player: p, item: newItem)
                 p.replaceCurrentItem(with: newItem)
+                let isResume = (session?.pendingSeek ?? 0) > 1
                 applyPendingSeek(session: session, player: p)
-                p.playImmediately(atRate: 1.0)
+                if !isResume { p.playImmediately(atRate: 1.0) }
             }
             return
         }

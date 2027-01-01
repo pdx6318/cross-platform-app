@@ -38,13 +38,15 @@ struct HomeView: View {
     var body: some View {
         VStack(spacing: 0) {
             topArea
+                .background(alignment: .top) {
+                    // 红色渐变只画在顶栏区域，并向上延伸铺满状态栏背后
+                    Self.topGradient.ignoresSafeArea(edges: .top)
+                }
             mainContent
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // 顶部红色渐变自然占据 topArea 区域，并向上延伸到状态栏背后
-        .background(alignment: .top) {
-            Self.topGradient.ignoresSafeArea(edges: .top)
-        }
+        // 顶栏以下固定系统底色（暗色模式纯黑，不再出现额外空白/异色）
+        .background(Color(.systemBackground).ignoresSafeArea())
         .overlay(alignment: .bottom) { continueCard }
         .toolbar(.hidden, for: .navigationBar)
         .background(navLinkPlaying)
@@ -191,7 +193,6 @@ struct HomeView: View {
                 .padding(.horizontal, 15)
                 .padding(.top, 4)
             }
-            Spacer(minLength: 0)
         }
     }
 
@@ -199,7 +200,10 @@ struct HomeView: View {
 
     private var recommendPage: some View {
         ScrollView {
-            LazyVStack(spacing: 18) {
+            // 首页仅 6 行×少量卡片，用即时 VStack 渲染：
+            // LazyVStack 在 TabView(.page) 里切页/返回时会剔除顶部已渲染行，
+            // 造成顶部大片空白（也导致横滑行只渲染出前几个），此处禁用懒加载
+            VStack(spacing: 18) {
                 ForEach(rows) { row in
                     HomeRowView(row: row, onTap: { playing = $0 },
                                 onMore: { moreRow = $0 })

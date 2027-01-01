@@ -3,6 +3,10 @@ import SwiftUI
 // 首页：对齐安卓 1.7.0 首页结构
 // 顶部红色渐变区（44pt 搜索胶囊 + 下载/历史图标 + 分类 tab 横滑）
 // 内容：推荐 tab = /main 聚合行；分类 tab = /list 无限网格；底部悬浮「继续观看」卡
+//
+// 栏目切换 v0.1.8 重写：不再用 TabView(.page) 承载页面（分类异步到达时动态插页会让
+// UIPageViewController 下标错位 → 点栏目焦点不对、要点好几次）。改为「自己管 selTab +
+// 只渲染当前栏目内容 + 左右滑动手势切栏目」，点哪个就是哪个。
 struct HomeView: View {
     // 首页 tab：推荐 + 主分类（青少年模式下过滤敏感栏目）
     private let sensitiveIDs: Set<Int> = [6, 7, 8, 9, 10, 12, 13, 14]
@@ -21,7 +25,9 @@ struct HomeView: View {
     @StateObject private var history = HistoryStore.shared
 
     // 分类 tab（/types 主分类，客户端补嗒嗒对齐安卓）
+    // /types 还没回来时不臆造「嗒嗒」，避免栏目列表先少后多导致下标漂移
     private var cats: [TypeItem] {
+        if types.isEmpty { return [] }
         var list = teenMode ? types.filter { !sensitiveIDs.contains($0.typeId) } : types
         if !teenMode, !list.contains(where: { $0.typeId == 14 }) {
             list.append(TypeItem(typeId: 14, typeName: "嗒嗒"))
@@ -62,9 +68,13 @@ struct HomeView: View {
             if types.isEmpty { loadTypes() }
             history.reloadIfNeeded()
         }
+        .onChange(of: teenMode) { _ in
+            // 青少年模式切换后栏目列表会变，回到推荐避免下标越界
+            if selTab > cats.count { selTab = 0 }
+        }
     }
 
-    // 内容列：顶部区 + 左右滑动的 tab 页
+    // 内容列：顶部区 + 当前栏目内容
     private var mainContent: some View {
         Group {
             if loading && rows.isEmpty && types.isEmpty {
@@ -76,20 +86,42 @@ struct HomeView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                homePager
+                pageContent
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .simultaneousGesture(swipeTabGesture)
             }
         }
     }
 
-    private var homePager: some View {
-        TabView(selection: $selTab) {
-            recommendPage.tag(0)
-            ForEach(Array(cats.enumerated()), id: \.element.typeId) { pair in
-                HomeCategoryTab(typeId: pair.element.typeId)
-                    .tag(pair.offset + 1)
-            }
+    // 当前栏目内容：推荐页 或 对应分类网格（点哪个 tab 就显示哪个）
+    @ViewBuilder
+    private var pageContent: some View {
+        if let tid = currentTypeId {
+            HomeCategoryTab(typeId: tid)
+                .id(tid)
+        } else {
+            recommendPage
         }
-        .tabViewStyle(.page(indexDisplayMode: .never))
+    }
+
+    private var currentTypeId: Int? {
+        guard selTab >= 1, selTab - 1 < cats.count else { return nil }
+        return cats[selTab - 1].typeId
+    }
+
+    // 左右滑动切栏目（纵向滚动不受影响：只在明显横向滑动时切）
+    private var swipeTabGesture: some Gesture {
+        DragGesture(minimumDistance: 30)
+            .onEnded { v in
+                let dx = v.translation.width
+                let dy = v.translation.height
+                guard abs(dx) > 70, abs(dx) > abs(dy) * 1.6 else { return }
+                var next = selTab
+                if dx < 0 { next += 1 } else { next -= 1 }
+                if next >= 0 && next <= cats.count {
+                    selTab = next
+                }
+            }
     }
 
     // 继续观看悬浮卡（对齐安卓 historyItemLayout）
@@ -156,6 +188,7 @@ struct HomeView: View {
                         .font(.system(size: 19))
                         .foregroundColor(.white)
                         .frame(width: 38, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 // 历史
@@ -164,6 +197,7 @@ struct HomeView: View {
                         .font(.system(size: 19))
                         .foregroundColor(.white)
                         .frame(width: 41, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
@@ -171,27 +205,37 @@ struct HomeView: View {
 
             // 分类 tab 横滑（选中白色加粗+底部指示条，未选 70% 白）
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 18) {
-                    ForEach(Array(tabNames.enumerated()), id: \.offset) { idx, name in
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.2)) { selTab = idx }
-                        } label: {
-                            VStack(spacing: 3) {
-                                Text(name)
-                                    .font(.system(size: 15,
-                                                  weight: selTab == idx ? .bold : .regular))
-                                    .foregroundColor(.white.opacity(selTab == idx ? 1.0 : 0.72))
-                                RoundedRectangle(cornerRadius: 1.5)
-                                    .fill(Color.white)
-                                    .frame(width: 18, height: 3)
-                                    .opacity(selTab == idx ? 1 : 0)
+                ScrollViewReader { proxy in
+                    HStack(spacing: 18) {
+                        ForEach(Array(tabNames.enumerated()), id: \.offset) { idx, name in
+                            Button {
+                                selTab = idx
+                            } label: {
+                                VStack(spacing: 3) {
+                                    Text(name)
+                                        .font(.system(size: 15,
+                                                      weight: selTab == idx ? .bold : .regular))
+                                        .foregroundColor(.white.opacity(selTab == idx ? 1.0 : 0.72))
+                                    RoundedRectangle(cornerRadius: 1.5)
+                                        .fill(Color.white)
+                                        .frame(width: 18, height: 3)
+                                        .opacity(selTab == idx ? 1 : 0)
+                                }
+                                .padding(.vertical, 4)
+                                .contentShape(Rectangle())
                             }
+                            .buttonStyle(.plain)
+                            .id(idx)
                         }
-                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 15)
+                    .padding(.top, 1)
+                    .onChange(of: selTab) { v in
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            proxy.scrollTo(v, anchor: .center)
+                        }
                     }
                 }
-                .padding(.horizontal, 15)
-                .padding(.top, 4)
             }
         }
     }
@@ -201,8 +245,7 @@ struct HomeView: View {
     private var recommendPage: some View {
         ScrollView {
             // 首页仅 6 行×少量卡片，用即时 VStack 渲染：
-            // LazyVStack 在 TabView(.page) 里切页/返回时会剔除顶部已渲染行，
-            // 造成顶部大片空白（也导致横滑行只渲染出前几个），此处禁用懒加载
+            // LazyVStack 在切页/返回时会剔除顶部已渲染行，造成顶部大片空白
             VStack(spacing: 18) {
                 ForEach(rows) { row in
                     HomeRowView(row: row, onTap: { playing = $0 },
@@ -238,7 +281,7 @@ struct HomeView: View {
     }
 }
 
-// MARK: - 首页分类 tab 内嵌网格（/list 分页无限下滑，左右滑动可切 tab）
+// MARK: - 首页分类 tab 内嵌网格（/list 分页无限下滑）
 
 struct HomeCategoryTab: View {
     let typeId: Int

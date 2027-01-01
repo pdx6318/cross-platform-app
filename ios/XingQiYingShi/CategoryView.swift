@@ -49,7 +49,8 @@ struct CategoryView: View {
 
             VodGridList(items: items, hasMore: hasMore, loading: loading,
                         error: items.isEmpty ? error : nil,
-                        onRetry: { page = 1; hasMore = true; items = []; loadList() })
+                        onRetry: { page = 1; hasMore = true; items = []; loadList() },
+                        onLoadMore: { loadMoreIfNeeded() })
         }
         .navigationTitle("分类")
         .onAppear {

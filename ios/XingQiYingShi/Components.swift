@@ -116,6 +116,10 @@ final class PosterRuleStore {
                    userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36 Edg/142.0.0.0"),
         PosterRule(marker: "www.xjimg.com", origin: "http://91.110.167.178:5613", mode: "rewrite_only",
                    key: nil, iv: nil, userAgent: "Dart/3.4 (dart:io)"),
+        PosterRule(marker: "www.newwy.com", origin: "https://js.byznzb.com", mode: "aes_ecb_base64",
+                   key: "976f97d638360cde", iv: nil, userAgent: nil),
+        PosterRule(marker: "www.hongtao.com", origin: "https://jjd2bn0mibyte-v2.elbylz.cn", mode: "xor_0x88",
+                   key: nil, iv: nil, userAgent: "Dart/3.8 (dart:io)"),
     ]
 }
 
@@ -157,6 +161,37 @@ enum PosterRuleDecoder {
                 out = b
             }
             return isImage(out) ? out : nil
+        case "aes_ecb_base64":
+            // 响应是 base64 文本 → base64 解码 → AES-ECB 解密 → 得到 data URI（data:image/...;base64,...）或图片本身
+            guard let k = rule.key?.data(using: .utf8), k.count == kCCKeySizeAES128 else { return nil }
+            var body = data
+            if !isImage(data), let text = String(data: data, encoding: .utf8) {
+                let clean = text.filter { !$0.isWhitespace }
+                if let b = Data(base64Encoded: clean, options: [.ignoreUnknownCharacters]), !b.isEmpty {
+                    body = b
+                }
+            }
+            guard let dec = aesECBDecrypt(body, key: k) else { return nil }
+            if isImage(dec) { return dec }
+            let s = String(decoding: dec, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            var b64 = s
+            if s.hasPrefix("data:"), let comma = s.firstIndex(of: ",") {
+                b64 = String(s[s.index(after: comma)...])
+            }
+            let clean = b64.filter { !$0.isWhitespace }
+            if let b = Data(base64Encoded: clean, options: [.ignoreUnknownCharacters]), isImage(b) {
+                return b
+            }
+            return nil
+        case "xor_0x88":
+            // 整段或前 0x88 字节与 0x88 异或（两种写法都试，解出图片即采纳）
+            let all = Data(data.map { $0 ^ 0x88 })
+            if isImage(all) { return all }
+            var head = [UInt8](data)
+            let n = min(0x88, head.count)
+            for i in 0..<n { head[i] ^= 0x88 }
+            let hd = Data(head)
+            return isImage(hd) ? hd : nil
         case "aes_filename_md5":
             // 文件名（去扩展名）的 MD5 同时当 key 与 iv
             let base = ((path as NSString).lastPathComponent as NSString).deletingPathExtension
@@ -178,6 +213,30 @@ enum PosterRuleDecoder {
             for i in 0..<n { p[i] ^= kb[i % kb.count] }
         }
         return out
+    }
+
+    private static func aesECBDecrypt(_ data: Data, key: Data) -> Data? {
+        guard key.count == kCCKeySizeAES128, !data.isEmpty,
+              data.count % kCCBlockSizeAES128 == 0 else { return nil }
+        let outLen = data.count + kCCBlockSizeAES128
+        var out = Data(count: outLen)
+        var moved = 0
+        let st = out.withUnsafeMutableBytes { ob in
+            data.withUnsafeBytes { db in
+                key.withUnsafeBytes { kb in
+                    CCCrypt(CCOperation(kCCDecrypt),
+                            CCAlgorithm(kCCAlgorithmAES),
+                            CCOptions(kCCOptionECBMode),
+                            kb.baseAddress, kCCKeySizeAES128,
+                            nil,
+                            db.baseAddress, data.count,
+                            ob.baseAddress, outLen,
+                            &moved)
+                }
+            }
+        }
+        guard st == kCCSuccess, moved > 0 else { return nil }
+        return out.prefix(moved)
     }
 
     private static func aesCBCDecrypt(_ data: Data, key: Data, iv: Data) -> Data? {
@@ -250,12 +309,6 @@ struct PosterImage: View {
         .onChange(of: attempt) { _ in startLoad() }
     }
 
-    /// 服务端整批共用的占位图（敏感栏目拿不到真实封面时下发同一张「封面暂时失效」图）
-    static func isServerPlaceholder(_ url: String) -> Bool {
-        let l = url.lowercased()
-        return l.contains("aigc_biz_no_login")
-    }
-
     // 按名称首字生成稳定的暗色占位底色
     private var fallbackColor: Color {
         let seed = placeholderText?.unicodeScalars.first?.value ?? 7
@@ -271,8 +324,8 @@ struct PosterImage: View {
 
     private func load(gen: Int) async {
         let raw = urlString?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        // 空地址或服务端统一的「封面暂时失效」占位图 → 直接本地生成封面，不去下载占位图
-        guard !raw.isEmpty, !PosterImage.isServerPlaceholder(raw) else { failed = true; return }
+        // 空地址直接本地花字；有地址一律尝试下载（CDN 路径里的 aigc_biz_no_login 只是命名，实际就是真封面）
+        guard !raw.isEmpty else { failed = true; return }
 
         // 候选：原样 + http→https 升级
         var candidates = [raw]

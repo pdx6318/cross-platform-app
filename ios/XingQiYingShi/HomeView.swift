@@ -30,68 +30,25 @@ struct HomeView: View {
     }
     private var tabNames: [String] { ["推荐"] + cats.compactMap { $0.typeName.map(Txt.clean) } }
 
+    private static let topGradient = LinearGradient(
+        colors: [Color(red: 0.85, green: 0.12, blue: 0.12),
+                 Color(red: 0.72, green: 0.09, blue: 0.09)],
+        startPoint: .top, endPoint: .bottom)
+
     var body: some View {
         GeometryReader { geo in
             let topInset = geo.safeAreaInsets.top
             ZStack(alignment: .top) {
-                // 背景层：顶部红色渐变（延伸进状态栏），其余系统底色
-                VStack(spacing: 0) {
-                    LinearGradient(colors: [Color(red: 0.85, green: 0.12, blue: 0.12),
-                                            Color(red: 0.72, green: 0.09, blue: 0.09)],
-                                   startPoint: .top, endPoint: .bottom)
-                        .frame(height: topInset + 92)
-                    Color(.systemBackground)
-                }
-                .ignoresSafeArea(edges: .top)
-
-                VStack(spacing: 0) {
-                    topArea.padding(.top, topInset)
-                    // 内容区：TabView 左右滑动切换（对齐安卓 ViewPagerFixed）
-                    if loading && rows.isEmpty && types.isEmpty {
-                        ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else if let e = error, rows.isEmpty, types.isEmpty {
-                        VStack(spacing: 12) {
-                            Text(e).foregroundColor(.secondary)
-                            Button("重试") { load() }.buttonStyle(.borderedProminent)
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else {
-                        TabView(selection: $selTab) {
-                            recommendPage.tag(0)
-                            ForEach(Array(cats.enumerated()), id: \.element.typeId) { idx, t in
-                                HomeCategoryTab(typeId: t.typeId)
-                                    .tag(idx + 1)
-                            }
-                        }
-                        .tabViewStyle(.page(indexDisplayMode: .never))
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                backgroundLayer(inset: topInset)
+                contentColumn
+                    .padding(.top, topInset)
             }
         }
         .ignoresSafeArea()
-        .overlay(alignment: .bottom) {
-            // ===== 继续观看悬浮卡（对齐安卓 historyItemLayout）=====
-            if let h = history.items.first {
-                ContinueWatchingCard(item: h,
-                                     onClose: { history.remove(vodId: h.vodId) },
-                                     onTap: { playing = VodItem(vodId: h.vodId, vodName: h.title, vodPic: h.pic) })
-                    .padding(.horizontal, 14)
-                    .padding(.bottom, 8)
-            }
-        }
+        .overlay(alignment: .bottom) { continueCard }
         .toolbar(.hidden, for: .navigationBar)
-        .background(
-            NavigationLink(destination: Group { if let p = playing { DetailView(vodId: p.vodId, title: p.vodName ?? "") } },
-                           isActive: Binding(get: { playing != nil }, set: { if !$0 { playing = nil } }),
-                           label: { EmptyView() }).hidden()
-        )
-        .background(
-            NavigationLink(destination: Group {
-                if let m = moreRow, let tid = m.typeId, tid > 0 { ListPage(typeId: tid, title: m.title ?? "") }
-            }, isActive: Binding(get: { moreRow != nil }, set: { if !$0 { moreRow = nil } }),
-               label: { EmptyView() }).hidden()
-        )
+        .background(navLinkPlaying)
+        .background(navLinkMore)
         .background(NavigationLink(destination: SearchView(),
                                    isActive: $showSearch, label: { EmptyView() }).hidden())
         .background(NavigationLink(destination: HistoryView(),
@@ -103,6 +60,87 @@ struct HomeView: View {
             if types.isEmpty { loadTypes() }
             history.reloadIfNeeded()
         }
+    }
+
+    // 背景层：顶部红色渐变（延伸进状态栏），其余系统底色
+    private func backgroundLayer(inset: CGFloat) -> some View {
+        VStack(spacing: 0) {
+            Self.topGradient.frame(height: inset + 92)
+            Color(.systemBackground)
+        }
+        .ignoresSafeArea(edges: .top)
+    }
+
+    // 内容列：顶部区 + 左右滑动的 tab 页
+    private var contentColumn: some View {
+        VStack(spacing: 0) {
+            topArea
+            mainContent
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var mainContent: some View {
+        Group {
+            if loading && rows.isEmpty && types.isEmpty {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let e = error, rows.isEmpty, types.isEmpty {
+                VStack(spacing: 12) {
+                    Text(e).foregroundColor(.secondary)
+                    Button("重试") { load() }.buttonStyle(.borderedProminent)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                homePager
+            }
+        }
+    }
+
+    private var homePager: some View {
+        TabView(selection: $selTab) {
+            recommendPage.tag(0)
+            ForEach(Array(cats.enumerated()), id: \.element.typeId) { pair in
+                HomeCategoryTab(typeId: pair.element.typeId)
+                    .tag(pair.offset + 1)
+            }
+        }
+        .tabViewStyle(.page(indexDisplayMode: .never))
+    }
+
+    // 继续观看悬浮卡（对齐安卓 historyItemLayout）
+    @ViewBuilder
+    private var continueCard: some View {
+        if let h = history.items.first {
+            ContinueWatchingCard(item: h,
+                                 onClose: { history.remove(vodId: h.vodId) },
+                                 onTap: {
+                                     playing = VodItem(vodId: h.vodId, vodName: h.title, vodPic: h.pic)
+                                 })
+                .padding(.horizontal, 14)
+                .padding(.bottom, 8)
+        }
+    }
+
+    private var navLinkPlaying: some View {
+        NavigationLink(
+            destination: Group { if let p = playing { DetailView(vodId: p.vodId, title: p.vodName ?? "") } },
+            isActive: Binding(get: { playing != nil }, set: { if !$0 { playing = nil } }),
+            label: { EmptyView() }
+        )
+        .hidden()
+    }
+
+    private var navLinkMore: some View {
+        NavigationLink(
+            destination: Group {
+                if let m = moreRow, let tid = m.typeId, tid > 0 {
+                    ListPage(typeId: tid, title: m.title ?? "")
+                }
+            },
+            isActive: Binding(get: { moreRow != nil }, set: { if !$0 { moreRow = nil } }),
+            label: { EmptyView() }
+        )
+        .hidden()
     }
 
     // MARK: - 顶部（搜索胶囊 + 下载 + 历史 + 分类 tab）

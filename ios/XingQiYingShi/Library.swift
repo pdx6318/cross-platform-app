@@ -26,8 +26,9 @@ final class HistoryStore: ObservableObject {
         }
     }
 
-    /// 记录一次播放：同一部片只保留最新一条，置顶，上限 100 条
+    /// 记录一次播放：同一部片只保留最新一条，置顶，上限 100 条；无痕模式下不记录
     func record(vodId: Int, title: String, pic: String?, lineName: String, epName: String) {
+        if UserDefaults.standard.bool(forKey: "incognito") { return }
         let it = HistoryItem(vodId: vodId,
                              title: Txt.clean(title),
                              pic: pic ?? "",
@@ -135,14 +136,20 @@ final class DownloadManager: ObservableObject {
         }
     }
 
-    /// 发起下载。m3u8/HLS 不支持离线下载，返回 false 由 UI 提示
+    /// 发起下载。返回 nil=已开始；返回文案=拒绝原因（m3u8 不支持 / 仅 Wi-Fi 限制）
     @discardableResult
-    func start(vodId: Int, title: String, epName: String, url: URL) -> Bool {
+    func start(vodId: Int, title: String, epName: String, url: URL) -> String? {
         let ep = Txt.clean(epName)
         let id = "\(vodId)_\(ep)"
-        if items.contains(where: { $0.id == id }) { return true }
+        if items.contains(where: { $0.id == id }) { return nil }
         if url.pathExtension.lowercased().contains("m3u8") || url.absoluteString.contains(".m3u8") {
-            return false
+            return "该格式（m3u8）暂不支持下载，请播放在线观看"
+        }
+        // 仅 Wi-Fi 下载检查（默认开启）
+        if UserDefaults.standard.object(forKey: "wifiOnlyDownload") == nil || UserDefaults.standard.bool(forKey: "wifiOnlyDownload") {
+            if isExpensiveNetwork() {
+                return "蜂窝网络下不进行下载（可在 设置-播放下载 关闭「仅 Wi-Fi 下载」）"
+            }
         }
         let item = DownloadItem(id: id, vodId: vodId, title: Txt.clean(title),
                                 epName: ep, remoteURL: url)
@@ -153,7 +160,22 @@ final class DownloadManager: ObservableObject {
         task.delegate = del
         tasks[id] = task
         task.resume()
-        return true
+        return nil
+    }
+
+    /// 当前网络是否为蜂窝（expensive）
+    private func isExpensiveNetwork() -> Bool {
+        let monitor = NWPathMonitor()
+        let sem = DispatchSemaphore(value: 0)
+        var expensive = false
+        monitor.pathUpdateHandler = { path in
+            expensive = path.isExpensive
+            sem.signal()
+        }
+        monitor.start(queue: DispatchQueue.global(qos: .utility))
+        _ = sem.wait(timeout: .now() + 2)
+        monitor.cancel()
+        return expensive
     }
 
     func cancel(_ item: DownloadItem) {

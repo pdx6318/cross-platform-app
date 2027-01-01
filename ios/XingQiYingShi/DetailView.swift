@@ -1,4 +1,5 @@
 import SwiftUI
+import AVFoundation
 
 /// 预取结果（下一集已解析并缓存解密完成）
 private struct PrefetchedEp {
@@ -19,6 +20,8 @@ final class PlaySession: ObservableObject {
     var onEnded: ((URL) -> Void)?
     /// 播放进度回调（0~1），用于播到一半时后台预缓存下一集
     var onProgress: ((Double) -> Void)?
+    /// 内嵌与全屏共用的播放器：点全屏只换挂载的 VC，绝不暂停、绝不从头播
+    var player: AVPlayer?
 }
 
 // 详情页：对齐安卓版布局——顶部内嵌 16:9 播放器，下方海报信息/导演主演/简介/线路 chips/选集网格
@@ -207,9 +210,10 @@ struct DetailView: View {
         if let cp = currentPlay {
             ZStack(alignment: .topTrailing) {
                 Color.black
-                // 不用 .id 重建：左上角系统全屏时重建 VC 会让系统全屏画面残留成黑屏，
-                // 改由 PlayerView.updateUIViewController 原地 replaceCurrentItem 无缝换集
-                PlayerView(url: cp.url, headers: cp.headers, paused: showPlayer,
+                // 内嵌与全屏共享 session.player：点全屏只切换挂载 VC，播放不暂停、不重播
+                // 换集走 replaceCurrentItem 原地换源，系统全屏也不会残留黑屏
+                PlayerView(url: cp.url, headers: cp.headers,
+                           session: session, active: !showPlayer,
                            onEnded: { playNext(from: $0) },
                            onProgress: { if !showPlayer { maybePrefetchNext(progress: $0) } })
                 VStack(spacing: 8) {

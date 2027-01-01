@@ -14,8 +14,36 @@ struct HistoryItem: Codable, Identifiable {
     var lineName: String
     var epName: String
     var time: Date
+    /// 续播进度（秒）：让首页「继续观看」直接跳回上次位置
+    var progressSeconds: Double = 0
+    var durationSeconds: Double = 0
 
     var id: String { "\(vodId)" }
+
+    init(vodId: Int, title: String, pic: String, lineName: String, epName: String,
+         time: Date = Date(), progressSeconds: Double = 0, durationSeconds: Double = 0) {
+        self.vodId = vodId
+        self.title = title
+        self.pic = pic
+        self.lineName = lineName
+        self.epName = epName
+        self.time = time
+        self.progressSeconds = progressSeconds
+        self.durationSeconds = durationSeconds
+    }
+
+    /// 兼容旧记录（没有进度字段时默认 0）
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        vodId = try c.decode(Int.self, forKey: .vodId)
+        title = try c.decode(String.self, forKey: .title)
+        pic = try c.decode(String.self, forKey: .pic)
+        lineName = try c.decode(String.self, forKey: .lineName)
+        epName = try c.decode(String.self, forKey: .epName)
+        time = try c.decode(Date.self, forKey: .time)
+        progressSeconds = try c.decodeIfPresent(Double.self, forKey: .progressSeconds) ?? 0
+        durationSeconds = try c.decodeIfPresent(Double.self, forKey: .durationSeconds) ?? 0
+    }
 }
 
 final class HistoryStore: ObservableObject {
@@ -42,6 +70,18 @@ final class HistoryStore: ObservableObject {
         items.removeAll { $0.vodId == vodId }
         items.insert(it, at: 0)
         if items.count > 100 { items = Array(items.prefix(100)) }
+        persist()
+    }
+
+    /// 更新当前集的播放秒数（无痕模式不记录；只有同一集才覆盖）
+    func updateProgress(vodId: Int, epName: String, seconds: Double, duration: Double) {
+        if UserDefaults.standard.bool(forKey: "incognito") { return }
+        guard seconds > 0, duration > 0 else { return }
+        let cleanEp = Txt.clean(epName)
+        guard let idx = items.firstIndex(where: { $0.vodId == vodId }) else { return }
+        guard items[idx].epName == cleanEp else { return }
+        items[idx].progressSeconds = seconds
+        items[idx].durationSeconds = duration
         persist()
     }
 

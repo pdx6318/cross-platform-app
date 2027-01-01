@@ -295,10 +295,10 @@ struct DetailView: View {
         Task {
             defer { resolving = false }
             do {
-                let (u, _) = try await PlayResolver.resolve(playerId: pid, raw: raw)
+                let (u, hs) = try await PlayResolver.resolve(playerId: pid, raw: raw)
                 if let reason = DownloadManager.shared.start(vodId: vodId, title: showTitle,
                                                              epName: Txt.clean(ep.name).isEmpty ? "正片" : Txt.clean(ep.name),
-                                                             url: u) {
+                                                             url: u, headers: hs) {
                     resolveError = Txt.clean(reason)
                 } else {
                     resolveError = "已开始下载，可在「我的-我的下载」查看进度"

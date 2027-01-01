@@ -283,7 +283,7 @@ struct DetailView: View {
         Task { @MainActor in
             defer { resolving = false }
             do {
-                let (media, okIdx) = try await resolveBest(ep: ep, startIdx: startIdx)
+                let (media, okIdx) = try await resolveBest(ep: ep, startIdx: startIdx, decrypt: true)
                 currentEp = ep
                 currentPlay = media
                 showPlayer = false
@@ -305,9 +305,11 @@ struct DetailView: View {
         }
     }
 
-    /// 按线路顺序解析（当前线路优先），失败自动切换下一条；keymp4 加密流先缓存解密
-    private func resolveBest(ep: Episode, startIdx: Int) async throws -> (ResolvedMedia, Int) {
-        guard let curRaw = ep.url, startIdx < sources.count else {
+    /// 按线路顺序解析（当前线路优先），失败自动切换下一条
+    /// - decrypt=true：播放场景，keymp4 加密流先缓存解密再返回本地文件
+    /// - decrypt=false：下载场景，返回原始解析结果（含密钥），由 DownloadManager 下载并解密
+    private func resolveBest(ep: Episode, startIdx: Int, decrypt: Bool) async throws -> (ResolvedMedia, Int) {
+        guard let curRaw = ep.url, startIdx >= 0, startIdx < sources.count else {
             throw APIError(message: "该影片暂无可播放的选集")
         }
         var candidates: [(idx: Int, pid: String, raw: String)] = []
@@ -320,24 +322,35 @@ struct DetailView: View {
             }
         }
         var lastError: Error = APIError(message: "线路解析失败，请换一条线路")
+        let startedAt = Date()
         for (n, cand) in candidates.enumerated() {
             if n > 0 {
+                // 总耗时兜底：避免线路多时逐条死等
+                if Date().timeIntervalSince(startedAt) > 35 { break }
                 resolveStatus = "线路不可用，自动切换到第 \(n + 1) 条线路…"
             }
+            let media: ResolvedMedia
             do {
-                let media = try await PlayResolver.resolve(playerId: cand.pid, raw: cand.raw)
-                if let k = media.keymp4Key {
-                    resolveStatus = "正在缓存解密，请稍候…"
-                    let local = try await StreamCache.shared.prepare(
-                        url: media.url, headers: media.headers, keyHex: k,
-                        vodId: vodId,
-                        epName: Txt.clean(ep.name).isEmpty ? "正片" : Txt.clean(ep.name),
-                        onProgress: { _ in })
-                    return (ResolvedMedia(url: local, headers: [:], keymp4Key: nil), cand.idx)
-                }
-                return (media, cand.idx)
+                media = try await PlayResolver.resolve(playerId: cand.pid, raw: cand.raw)
             } catch {
                 lastError = error
+                continue
+            }
+            guard decrypt, let k = media.keymp4Key, !k.isEmpty else {
+                return (media, cand.idx)
+            }
+            resolveStatus = "正在缓存解密，请稍候…"
+            do {
+                let local = try await StreamCache.shared.prepare(
+                    url: media.url, headers: media.headers, keyHex: k,
+                    vodId: vodId,
+                    epName: Txt.clean(ep.name).isEmpty ? "正片" : Txt.clean(ep.name),
+                    onProgress: { _ in })
+                return (ResolvedMedia(url: local, headers: [:], keymp4Key: nil), cand.idx)
+            } catch {
+                let msg = (error as? APIError)?.message ?? "格式不支持"
+                lastError = APIError(message: "片源解密失败：\(msg)，请换一条线路")
+                continue
             }
         }
         throw lastError
@@ -363,7 +376,9 @@ struct DetailView: View {
         Task { @MainActor in
             defer { resolving = false }
             do {
-                let (media, _) = try await resolveBest(ep: ep, startIdx: startIdx)
+                // 下载场景返回原始解析结果（keymp4 带密钥），由 DownloadManager 下载到本地再解密
+                let (media, okIdx) = try await resolveBest(ep: ep, startIdx: startIdx, decrypt: false)
+                selSource = okIdx
                 if let reason = DownloadManager.shared.start(vodId: vodId, title: showTitle,
                                                              epName: Txt.clean(ep.name).isEmpty ? "正片" : Txt.clean(ep.name),
                                                              url: media.url, headers: media.headers,

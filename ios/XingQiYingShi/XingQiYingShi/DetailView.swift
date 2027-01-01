@@ -5,15 +5,17 @@ import SwiftUI
 struct DetailView: View {
     let vodId: Int
     let title: String
+    @StateObject private var favorites = FavoritesStore.shared
 
     @State private var detail: VodDetail?
     @State private var sources: [VodSource] = []
     @State private var error: String?
     @State private var selSource = 0
-    @State private var currentPlay: (url: URL, headers: [String: String])?
+    @State private var currentPlay: ResolvedMedia?
     @State private var currentEp: Episode?
     @State private var showPlayer = false
     @State private var resolving = false
+    @State private var resolveStatus: String?
     @State private var resolveError: String?
     @State private var expandIntro = false
 
@@ -90,11 +92,20 @@ struct DetailView: View {
         // 点击内嵌播放器右上角按钮进入全屏沉浸播放
         .fullScreenCover(isPresented: $showPlayer) {
             if let cp = currentPlay {
-                FullScreenPlayer(title: showTitle, url: cp.url, headers: cp.headers)
+                FullScreenPlayer(title: showTitle, url: cp.url, headers: cp.headers,
+                                 onEnded: { playNext() })
             }
         }
         .overlay {
-            if resolving { ProgressView("线路解析中…").padding().background(.thinMaterial, in: RoundedRectangle(cornerRadius: 10)) }
+            if resolving {
+                VStack(spacing: 8) {
+                    ProgressView()
+                    if let s = resolveStatus {
+                        Text(s).font(.system(size: 12)).foregroundColor(.secondary)
+                    }
+                }
+                .padding().background(.thinMaterial, in: RoundedRectangle(cornerRadius: 10))
+            }
         }
         .overlay {
             if let msg = resolveError {
@@ -110,7 +121,24 @@ struct DetailView: View {
         }
         .navigationTitle(showTitle)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Button {
+                    favorites.toggle(vodId: vodId,
+                                     title: showTitle,
+                                     pic: detail?.vodPic,
+                                     remarks: detail?.vodRemarks)
+                } label: {
+                    Image(systemName: favorites.isFavorite(vodId) ? "star.fill" : "star")
+                        .foregroundColor(favorites.isFavorite(vodId) ? .yellow : .secondary)
+                }
+            }
+        }
         .onAppear { if detail == nil { load() } }
+        // 退出详情页兜底：暂停全部播放器（全屏播放打开时本回调也会触发，此时 showPlayer==true 跳过）
+        .onDisappear {
+            if !showPlayer { PlayerRegistry.shared.pauseAll() }
+        }
     }
 
     // MARK: - 顶部播放区（未播放：封面+播放按钮；播放中：内嵌播放器+全屏按钮）
@@ -243,43 +271,106 @@ struct DetailView: View {
     }
 
     private func play(_ ep: Episode) {
-        guard !resolving, selSource < sources.count, let raw = ep.url else { return }
+        guard !resolving, !sources.isEmpty, let raw = ep.url else { return }
+        // 仅允许 Wi-Fi 播放：限制新发起的网络播放，本地视频不受影响
+        if UserDefaults.standard.bool(forKey: "wifiPlay") && NetCheck.isExpensive() {
+            resolveError = "当前为蜂窝网络，已开启「仅允许 Wi-Fi 播放」"
+            return
+        }
         resolving = true
-        let pid = sources[selSource].playerId ?? ""
-        Task {
+        resolveStatus = nil
+        let startIdx = selSource
+        Task { @MainActor in
             defer { resolving = false }
             do {
-                let (u, hs) = try await PlayResolver.resolve(playerId: pid, raw: raw)
+                let (media, okIdx) = try await resolveBest(ep: ep, startIdx: startIdx)
                 currentEp = ep
-                currentPlay = (u, hs)
+                currentPlay = media
                 showPlayer = false
+                selSource = okIdx
                 // 记录观看历史
                 HistoryStore.shared.record(vodId: vodId,
                                            title: showTitle,
                                            pic: detail?.vodPic,
                                            lineName: lineName(sources[selSource]),
                                            epName: Txt.clean(ep.name))
+                // 记住上次选择的线路（默认开启）
+                if UserDefaults.standard.object(forKey: "rememberLastLine") == nil
+                    || UserDefaults.standard.bool(forKey: "rememberLastLine") {
+                    UserDefaults.standard.set(sources[selSource].playerId ?? "", forKey: "lastLine_\(vodId)")
+                }
             } catch {
                 resolveError = Txt.clean((error as? APIError)?.message ?? "线路解析失败，请换一条线路")
             }
         }
     }
 
-    /// 下载当前选集（解析成功后走直链下载；m3u8 暂不支持离线）
+    /// 按线路顺序解析（当前线路优先），失败自动切换下一条；keymp4 加密流先缓存解密
+    private func resolveBest(ep: Episode, startIdx: Int) async throws -> (ResolvedMedia, Int) {
+        guard let curRaw = ep.url, startIdx < sources.count else {
+            throw APIError(message: "该影片暂无可播放的选集")
+        }
+        var candidates: [(idx: Int, pid: String, raw: String)] = []
+        candidates.append((startIdx, sources[startIdx].playerId ?? "", curRaw))
+        if let idx = sources[startIdx].episodes?.firstIndex(where: { $0.id == ep.id }) {
+            for i in 0..<sources.count where i != startIdx {
+                if let eps = sources[i].episodes, idx < eps.count, let u = eps[idx].url {
+                    candidates.append((i, sources[i].playerId ?? "", u))
+                }
+            }
+        }
+        var lastError: Error = APIError(message: "线路解析失败，请换一条线路")
+        for (n, cand) in candidates.enumerated() {
+            if n > 0 {
+                resolveStatus = "线路不可用，自动切换到第 \(n + 1) 条线路…"
+            }
+            do {
+                let media = try await PlayResolver.resolve(playerId: cand.pid, raw: cand.raw)
+                if let k = media.keymp4Key {
+                    resolveStatus = "正在缓存解密，请稍候…"
+                    let local = try await StreamCache.shared.prepare(
+                        url: media.url, headers: media.headers, keyHex: k,
+                        vodId: vodId,
+                        epName: Txt.clean(ep.name).isEmpty ? "正片" : Txt.clean(ep.name),
+                        onProgress: { _ in })
+                    return (ResolvedMedia(url: local, headers: [:], keymp4Key: nil), cand.idx)
+                }
+                return (media, cand.idx)
+            } catch {
+                lastError = error
+            }
+        }
+        throw lastError
+    }
+
+    /// 播完自动播放下一集（「播完后播放下一部」开关控制）
+    private func playNext() {
+        guard UserDefaults.standard.bool(forKey: "autoNextFilm"),
+              selSource < sources.count,
+              let eps = sources[selSource].episodes,
+              let cur = currentEp,
+              let idx = eps.firstIndex(where: { $0.id == cur.id }),
+              idx + 1 < eps.count else { return }
+        play(eps[idx + 1])
+    }
+
+    /// 下载当前选集：直链(mp4)直接下载；m3u8 走 HLS 离线缓存；keymp4 加密流下载后自动解密
     private func download(_ ep: Episode) {
-        guard !resolving, selSource < sources.count, let raw = ep.url else { return }
+        guard !resolving, !sources.isEmpty, let raw = ep.url else { return }
         resolving = true
-        let pid = sources[selSource].playerId ?? ""
-        Task {
+        resolveStatus = nil
+        let startIdx = selSource
+        Task { @MainActor in
             defer { resolving = false }
             do {
-                let (u, _) = try await PlayResolver.resolve(playerId: pid, raw: raw)
-                if DownloadManager.shared.start(vodId: vodId, title: showTitle,
-                                                epName: Txt.clean(ep.name).isEmpty ? "正片" : Txt.clean(ep.name),
-                                                url: u) {
-                    resolveError = "已开始下载，可在「我的-我的下载」查看进度"
+                let (media, _) = try await resolveBest(ep: ep, startIdx: startIdx)
+                if let reason = DownloadManager.shared.start(vodId: vodId, title: showTitle,
+                                                             epName: Txt.clean(ep.name).isEmpty ? "正片" : Txt.clean(ep.name),
+                                                             url: media.url, headers: media.headers,
+                                                             cryptKey: media.keymp4Key) {
+                    resolveError = Txt.clean(reason)
                 } else {
-                    resolveError = "该格式（m3u8）暂不支持下载，请播放在线观看"
+                    resolveError = "已开始下载，可在「我的-我的下载」查看进度"
                 }
             } catch {
                 resolveError = Txt.clean((error as? APIError)?.message ?? "线路解析失败，无法下载")
@@ -296,7 +387,13 @@ struct DetailView: View {
                 let filtered = await PlayResolver.filterSources(d.sources)
                 // 全部线路被过滤时回退展示原始线路（让用户仍可尝试）
                 sources = filtered.isEmpty ? (d.sources ?? []) : filtered
-                selSource = 0
+                // 恢复上次选择的线路
+                if let last = UserDefaults.standard.string(forKey: "lastLine_\(vodId)"),
+                   let idx = sources.firstIndex(where: { $0.playerId == last }) {
+                    selSource = idx
+                } else {
+                    selSource = 0
+                }
             } catch {
                 self.error = Txt.clean(error.localizedDescription)
             }

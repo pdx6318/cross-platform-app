@@ -11,7 +11,7 @@ final class StreamCache {
     private var inflight = [String: Task<URL, Error>]()
 
     private func cacheDir() -> URL {
-        let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        var dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("KeyMp4Cache")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         var res = URLResourceValues()
@@ -65,8 +65,8 @@ final class StreamCache {
             }
             defer { try? fh.close() }
             var written: Int64 = 0
-            for try await chunk in bytes {
-                try fh.write(contentsOf: chunk)
+            for try await chunk in bytes.chunks(ofCount: 262144) {
+                try fh.write(contentsOf: Data(chunk))
                 written += Int64(chunk.count)
                 if total > 0 { onProgress(min(Double(written) / Double(total), 1.0)) }
             }

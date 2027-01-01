@@ -56,6 +56,7 @@ final class InlinePlayerVC: AVPlayerViewController, UIGestureRecognizerDelegate 
     private var speedPress: UILongPressGestureRecognizer?
     private var originalRate: Float?
     private var speedBadge: UIButton?
+    private var pressStart: CGPoint = .zero
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -146,15 +147,18 @@ final class InlinePlayerVC: AVPlayerViewController, UIGestureRecognizerDelegate 
                 showSpeedBadge(locked: true)
                 return
             }
+            pressStart = g.location(in: view)
             originalRate = p.rate
             session?.speedOriginalRate = p.rate
             p.rate = 2.0
             showSpeedBadge(locked: false)
         case .changed:
             guard session?.speedLocked != true else { return }
-            let t = g.translation(in: view)
+            let loc = g.location(in: view)
+            let dy = loc.y - pressStart.y
+            let dx = loc.x - pressStart.x
             // 按住下滑超过 40pt 即锁定 2× 加速，松手不恢复
-            if t.y >= 40, abs(t.y) > abs(t.x) * 1.2 {
+            if dy >= 40, abs(dy) > abs(dx) * 1.2 {
                 session?.speedLocked = true
                 originalRate = nil
                 player?.rate = 2.0

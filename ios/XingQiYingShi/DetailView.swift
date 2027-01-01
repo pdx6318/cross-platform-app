@@ -25,6 +25,9 @@ final class PlaySession: ObservableObject {
     var onProgress: ((Double) -> Void)?
     /// 内嵌与全屏共用的播放器：点全屏只换挂载的 VC，绝不暂停、绝不从头播
     var player: AVPlayer?
+    /// 长按加速：按住 2×，按住下滑锁定 2×；锁定态跨内嵌/全屏共享，点击提示条恢复原倍速
+    @Published var speedLocked = false
+    var speedOriginalRate: Float = 1.0
 }
 
 // 详情页：对齐安卓版布局——顶部内嵌 16:9 播放器，下方海报信息/导演主演/简介/线路 chips/选集网格
@@ -211,42 +214,49 @@ struct DetailView: View {
     @ViewBuilder private func playerArea(_ d: VodDetail) -> some View {
         let h = UIScreen.main.bounds.width * 9.0 / 16.0
         if let cp = currentPlay {
-            ZStack(alignment: .topTrailing) {
+            ZStack(alignment: .topLeading) {
                 Color.black
                 // 内嵌与全屏共享 session.player：点全屏只切换挂载 VC，播放不暂停、不重播
-                // 换集走 replaceCurrentItem 原地换源，系统全屏也不会残留黑屏
+                // 换集走 replaceCurrentItem 原地换源，全屏播放不中断
                 PlayerView(url: cp.url, headers: cp.headers,
                            session: session, active: !showPlayer,
                            onEnded: { playNext(from: $0) },
                            onProgress: { if !showPlayer { maybePrefetchNext(progress: $0) } })
-                VStack(spacing: 8) {
-                    Button {
-                        // 打开全屏前同步剧名/集数/提示（全屏内读 session）
-                        session.title = fullTitle
-                        session.filmTitle = showTitle
-                        session.epTitle = Txt.clean(currentEp?.name ?? "")
-                        session.hint = resolving ? (resolveStatus ?? "正在加载…") : nil
-                        showPlayer = true
-                    } label: {
-                        Image(systemName: "arrow.up.left.and.arrow.down.right")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundColor(.white.opacity(0.9))
-                            .frame(width: 30, height: 30)
-                            .background(.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 6))
-                    }
-                    if let ep = currentEp {
+                VStack {
+                    HStack(spacing: 0) {
+                        // 左上角自定义全屏按钮：位置与 44×44 点击区对齐原系统全屏按钮
                         Button {
-                            download(ep)
+                            // 打开全屏前同步剧名/集数/提示（全屏内读 session）
+                            session.title = fullTitle
+                            session.filmTitle = showTitle
+                            session.epTitle = Txt.clean(currentEp?.name ?? "")
+                            session.hint = resolving ? (resolveStatus ?? "正在加载…") : nil
+                            showPlayer = true
                         } label: {
-                            Image(systemName: "arrow.down.circle")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundColor(.white.opacity(0.9))
-                                .frame(width: 30, height: 30)
-                                .background(.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 6))
+                            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                .font(.system(size: 20, weight: .regular))
+                                .foregroundColor(.white)
+                                .frame(width: 44, height: 44)
+                                .background(.black.opacity(0.22), in: RoundedRectangle(cornerRadius: 8))
+                                .contentShape(Rectangle())
+                        }
+                        Spacer()
+                        if let ep = currentEp {
+                            Button {
+                                download(ep)
+                            } label: {
+                                Image(systemName: "arrow.down.circle")
+                                    .font(.system(size: 20, weight: .regular))
+                                    .foregroundColor(.white)
+                                    .frame(width: 44, height: 44)
+                                    .background(.black.opacity(0.22), in: RoundedRectangle(cornerRadius: 8))
+                                    .contentShape(Rectangle())
+                            }
                         }
                     }
+                    .padding(EdgeInsets(top: 2, leading: 2, bottom: 0, trailing: 8))
+                    Spacer()
                 }
-                .padding(8)
             }
             .frame(height: h)
         } else {

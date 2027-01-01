@@ -421,7 +421,7 @@ final class DownloadManager: ObservableObject {
                 return "当前为蜂窝网络，已开启「仅允许 Wi-Fi 下载」（可在 设置-播放下载 关闭）"
             }
         }
-        let kind: Kind = cryptKey != nil ? .keymp4 : (isHLS(url) ? .hls : .file)
+        let kind: DownloadItem.Kind = cryptKey != nil ? .keymp4 : (isHLS(url) ? .hls : .file)
         let item = DownloadItem(id: id, vodId: vodId,
                                 title: Txt.clean(title),
                                 epName: ep,
@@ -519,8 +519,8 @@ final class DownloadManager: ObservableObject {
                 }
                 defer { try? fh.close() }
                 var written: Int64 = 0
-                for try await chunk in bytes {
-                    try fh.write(contentsOf: chunk)
+                for try await chunk in bytes.chunks(ofCount: 262144) {
+                    try fh.write(contentsOf: Data(chunk))
                     written += Int64(chunk.count)
                     if total > 0 {
                         let p = min(Double(written) / Double(total) * 0.9, 0.9)

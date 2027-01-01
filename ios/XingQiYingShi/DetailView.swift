@@ -1,11 +1,29 @@
 import SwiftUI
 
+// 播放会话：全屏播放器通过它订阅最新片源 / 标题 / 加载提示 / 播完回调
+// 根因：fullScreenCover 的内容闭包拿到的是打开全屏那一刻的详情页快照，换集后 @State 变了全屏里也不会刷新，
+// 所以 0.2.0 全屏里自动接下一集不生效；改用 ObservableObject 发布后，全屏内实时刷新并 .id 重建播放器。
+final class PlaySession: ObservableObject {
+    @Published var media: ResolvedMedia?
+    @Published var title: String = ""
+    @Published var hint: String?
+    /// 每成功开播一集 +1：即使两集 URL 相同也强制重建播放器
+    @Published var seq: Int = 0
+    /// 当前集播完的回调（由 DetailView 注入，入参是播完的那一集 URL）
+    var onEnded: ((URL) -> Void)?
+}
+
 // 详情页：对齐安卓版布局——顶部内嵌 16:9 播放器，下方海报信息/导演主演/简介/线路 chips/选集网格
 // 线路列表按安卓 filterVideoBeanSource 过滤；全部被过滤时回退展示原始线路（可尝试播放）
 struct DetailView: View {
-    let vodId: Int
-    let title: String
     @StateObject private var favorites = FavoritesStore.shared
+    @StateObject private var session = PlaySession()
+
+    // 当前影片（播完自动下一部时会原地切换，所以是状态而非 let）
+    @State private var vid: Int
+    @State private var vtitle: String
+    @State private var vnext: [VodItem]
+    @State private var autoPlayPending = false
 
     @State private var detail: VodDetail?
     @State private var sources: [VodSource] = []
@@ -13,15 +31,23 @@ struct DetailView: View {
     @State private var selSource = 0
     @State private var currentPlay: ResolvedMedia?
     @State private var currentEp: Episode?
+    @State private var currentEpPos = -1
     @State private var showPlayer = false
     @State private var resolving = false
     @State private var resolveStatus: String?
     @State private var resolveError: String?
     @State private var expandIntro = false
 
+    /// - listNext：从分类列表页进入时带上的「当前影片之后的列表」，用于「播完后播放下一部」
+    init(vodId: Int, title: String, listNext: [VodItem] = []) {
+        _vid = State(initialValue: vodId)
+        _vtitle = State(initialValue: title)
+        _vnext = State(initialValue: listNext)
+    }
+
     private var showTitle: String {
         let n = Txt.clean(detail?.vodName)
-        return n.isEmpty ? Txt.clean(title) : n
+        return n.isEmpty ? Txt.clean(vtitle) : n
     }
 
     /// 全屏播放器顶栏标题：影片名 · 当前集
@@ -95,15 +121,9 @@ struct DetailView: View {
                 ProgressView()
             }
         }
-        // 点击内嵌播放器右上角按钮进入全屏沉浸播放
-        // 全屏中看完一集自动衔接下一集：不退出全屏，只换播放源；换集解析期间全屏上显示进度提示
+        // 全屏沉浸播放：全屏视图订阅 session，换集/加载提示/标题实时刷新
         .fullScreenCover(isPresented: $showPlayer) {
-            if let cp = currentPlay {
-                FullScreenPlayer(title: fullTitle, url: cp.url, headers: cp.headers,
-                                 hint: resolving ? (resolveStatus ?? "正在加载下一集…") : nil,
-                                 onEnded: { playNext() })
-                    .id(cp.url.absoluteString)
-            }
+            FullScreenPlayer(session: session)
         }
         .overlay {
             if resolving {
@@ -133,17 +153,21 @@ struct DetailView: View {
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
                 Button {
-                    favorites.toggle(vodId: vodId,
+                    favorites.toggle(vodId: vid,
                                      title: showTitle,
                                      pic: detail?.vodPic,
                                      remarks: detail?.vodRemarks)
                 } label: {
-                    Image(systemName: favorites.isFavorite(vodId) ? "star.fill" : "star")
-                        .foregroundColor(favorites.isFavorite(vodId) ? .yellow : .secondary)
+                    Image(systemName: favorites.isFavorite(vid) ? "star.fill" : "star")
+                        .foregroundColor(favorites.isFavorite(vid) ? .yellow : .secondary)
                 }
             }
         }
-        .onAppear { if detail == nil { load() } }
+        .onAppear {
+            // 播完回调统一走这里（内嵌/全屏都调它）；只接受「当前正在播的那一集」的结束事件
+            session.onEnded = { endedURL in playNext(from: endedURL) }
+            if detail == nil && error == nil { load() }
+        }
         // 退出详情页兜底：暂停全部播放器（全屏播放打开时本回调也会触发，此时 showPlayer==true 跳过）
         .onDisappear {
             if !showPlayer { PlayerRegistry.shared.pauseAll() }
@@ -157,10 +181,14 @@ struct DetailView: View {
         if let cp = currentPlay {
             ZStack(alignment: .topTrailing) {
                 Color.black
-                PlayerView(url: cp.url, headers: cp.headers, paused: showPlayer, onEnded: { playNext() })
-                    .id(cp.url.absoluteString)
+                PlayerView(url: cp.url, headers: cp.headers, paused: showPlayer,
+                           onEnded: { playNext(from: cp.url) })
+                    .id("\(cp.url.absoluteString)#\(session.seq)")
                 VStack(spacing: 8) {
                     Button {
+                        // 打开全屏前同步标题/提示（全屏内读 session）
+                        session.title = fullTitle
+                        session.hint = resolving ? (resolveStatus ?? "正在加载…") : nil
                         showPlayer = true
                     } label: {
                         Image(systemName: "arrow.up.left.and.arrow.down.right")
@@ -214,7 +242,7 @@ struct DetailView: View {
                 .padding(.vertical, 24)
         } else {
             // 当前播放提示条
-            if let ep = currentEp {
+            if let ep = currentEp, selSource >= 0, selSource < sources.count {
                 Text("正在播放：\(Txt.clean(ep.name).isEmpty ? "正片" : Txt.clean(ep.name))  ·  \(lineName(sources[selSource]))")
                     .font(.system(size: 12))
                     .foregroundColor(.red)
@@ -243,7 +271,7 @@ struct DetailView: View {
             }
 
             // 选集网格（安卓版同款自适应网格）
-            if let eps = sources[selSource].episodes {
+            if selSource >= 0, selSource < sources.count, let eps = sources[selSource].episodes {
                 let cols = [GridItem(.adaptive(minimum: 90), spacing: 8)]
                 LazyVGrid(columns: cols, spacing: 8) {
                     ForEach(eps) { ep in
@@ -271,6 +299,12 @@ struct DetailView: View {
         return name.isEmpty ? "线路\(sources.firstIndex(where: { $0.id == src.id }).map { $0 + 1 } ?? 1)" : name
     }
 
+    /// 解析状态同步到全屏提示（全屏里换集时显示「正在解析线路…」「正在缓存解密…」）
+    private func updateStatus(_ s: String?) {
+        resolveStatus = s
+        session.hint = s
+    }
+
     private func playFirst() {
         guard let first = sources.first?.episodes?.first else {
             resolveError = "该影片暂无可播放的选集"
@@ -287,26 +321,38 @@ struct DetailView: View {
             return
         }
         resolving = true
-        resolveStatus = "正在解析线路…"
+        updateStatus("正在解析线路…")
         let startIdx = selSource
+        // 记录这一集在「当前线路选集列表」里的位置（换线路解析后仍按同一位置取下一集）
+        let pos = (startIdx >= 0 && startIdx < sources.count)
+            ? (sources[startIdx].episodes?.firstIndex(where: { $0.id == ep.id }) ?? -1)
+            : -1
         Task { @MainActor in
-            defer { resolving = false }
+            defer {
+                resolving = false
+                updateStatus(nil)
+            }
             do {
                 let (media, okIdx) = try await resolveBest(ep: ep, startIdx: startIdx, decrypt: true)
                 currentEp = ep
+                currentEpPos = pos
                 currentPlay = media
                 selSource = okIdx
+                session.seq += 1
+                session.media = media
+                let epName = Txt.clean(ep.name)
+                session.title = epName.isEmpty ? showTitle : "\(showTitle) · \(epName)"
                 // 注意：不强制关全屏——全屏看到结尾自动衔接下一集时保持全屏，只换播放源
                 // 记录观看历史
-                HistoryStore.shared.record(vodId: vodId,
+                HistoryStore.shared.record(vodId: vid,
                                            title: showTitle,
                                            pic: detail?.vodPic,
                                            lineName: lineName(sources[selSource]),
-                                           epName: Txt.clean(ep.name))
+                                           epName: epName)
                 // 记住上次选择的线路（默认开启）
                 if UserDefaults.standard.object(forKey: "rememberLastLine") == nil
                     || UserDefaults.standard.bool(forKey: "rememberLastLine") {
-                    UserDefaults.standard.set(sources[selSource].playerId ?? "", forKey: "lastLine_\(vodId)")
+                    UserDefaults.standard.set(sources[selSource].playerId ?? "", forKey: "lastLine_\(vid)")
                 }
             } catch {
                 resolveError = Txt.clean((error as? APIError)?.message ?? "线路解析失败，请换一条线路")
@@ -337,7 +383,7 @@ struct DetailView: View {
             if n > 0 {
                 // 总耗时兜底：避免线路多时逐条死等
                 if Date().timeIntervalSince(startedAt) > 35 { break }
-                resolveStatus = "线路不可用，自动切换到第 \(n + 1) 条线路…"
+                updateStatus("线路不可用，自动切换到第 \(n + 1) 条线路…")
             }
             let media: ResolvedMedia
             do {
@@ -349,11 +395,11 @@ struct DetailView: View {
             guard decrypt, let k = media.keymp4Key, !k.isEmpty else {
                 return (media, cand.idx)
             }
-            resolveStatus = "正在缓存解密，请稍候…"
+            updateStatus("正在缓存解密，请稍候…")
             do {
                 let local = try await StreamCache.shared.prepare(
                     url: media.url, headers: media.headers, keyHex: k,
-                    vodId: vodId,
+                    vodId: vid,
                     epName: Txt.clean(ep.name).isEmpty ? "正片" : Txt.clean(ep.name),
                     onProgress: { _ in })
                 return (ResolvedMedia(url: local, headers: [:], keymp4Key: nil), cand.idx)
@@ -366,14 +412,56 @@ struct DetailView: View {
         throw lastError
     }
 
-    /// 播完自动无缝衔接下一集（当前线路顺序下一集；已是最后一集则停住）
-    private func playNext() {
+    /// 播完自动无缝衔接下一集（当前线路顺序下一集）；已是最后一集则尝试「播完后播放下一部」
+    private func playNext(from endedURL: URL) {
+        // 只认当前正在播的这一集：内嵌 + 全屏两个播放器都可能上报结束事件，避免重复推进连跳两集
+        guard !resolving, let cur = currentPlay, cur.url == endedURL else { return }
         guard selSource >= 0, selSource < sources.count,
-              let eps = sources[selSource].episodes,
-              let cur = currentEp,
-              let idx = eps.firstIndex(where: { $0.id == cur.id }),
-              idx + 1 < eps.count else { return }
-        play(eps[idx + 1])
+              let eps = sources[selSource].episodes, !eps.isEmpty else {
+            nextFilmIfNeeded()
+            return
+        }
+        var pos = currentEpPos
+        if pos < 0 || pos >= eps.count {
+            pos = currentEp.flatMap { ce in eps.firstIndex(where: { $0.id == ce.id }) } ?? -1
+        }
+        if pos >= 0, pos + 1 < eps.count {
+            play(eps[pos + 1])
+        } else {
+            // 最后一集播完
+            nextFilmIfNeeded()
+        }
+    }
+
+    /// 「播完后播放下一部」：仅当开启该开关且从分类列表进入时生效，按列表顺序播下一部（从第 1 集开始）
+    private func nextFilmIfNeeded() {
+        guard UserDefaults.standard.bool(forKey: "autoNextFilm"),
+              let nxt = vnext.first, nxt.vodId != vid else { return }
+        // 退出全屏，原地切到下一部详情并自动播第 1 集
+        switchToFilm(nxt)
+    }
+
+    private func switchToFilm(_ item: VodItem) {
+        showPlayer = false
+        vid = item.vodId
+        vtitle = item.vodName ?? ""
+        if let at = vnext.firstIndex(where: { $0.vodId == item.vodId }) {
+            vnext = Array(vnext[(at + 1)...])
+        }
+        detail = nil
+        sources = []
+        error = nil
+        selSource = 0
+        currentPlay = nil
+        currentEp = nil
+        currentEpPos = -1
+        session.media = nil
+        session.title = vtitle
+        session.hint = nil
+        resolveError = nil
+        expandIntro = false
+        autoPlayPending = true
+        load()
     }
 
     /// 下载当前选集：直链(mp4)直接下载；m3u8 走 HLS 离线缓存；keymp4 加密流下载后自动解密
@@ -388,7 +476,7 @@ struct DetailView: View {
                 // 下载场景返回原始解析结果（keymp4 带密钥），由 DownloadManager 下载到本地再解密
                 let (media, okIdx) = try await resolveBest(ep: ep, startIdx: startIdx, decrypt: false)
                 selSource = okIdx
-                if let reason = DownloadManager.shared.start(vodId: vodId, title: showTitle,
+                if let reason = DownloadManager.shared.start(vodId: vid, title: showTitle,
                                                              epName: Txt.clean(ep.name).isEmpty ? "正片" : Txt.clean(ep.name),
                                                              url: media.url, headers: media.headers,
                                                              cryptKey: media.keymp4Key) {
@@ -404,21 +492,31 @@ struct DetailView: View {
 
     private func load() {
         error = nil
-        Task {
+        let wantId = vid
+        Task { @MainActor in
             do {
-                let d = try await APIClient.shared.get(VodDetail.self, path: "detail", query: ["vod_id": String(vodId)])
+                let d = try await APIClient.shared.get(VodDetail.self, path: "detail", query: ["vod_id": String(wantId)])
+                // 已切换到另一部影片时丢弃旧响应
+                guard wantId == vid else { return }
                 detail = d
                 let filtered = await PlayResolver.filterSources(d.sources)
+                guard wantId == vid else { return }
                 // 全部线路被过滤时回退展示原始线路（让用户仍可尝试）
                 sources = filtered.isEmpty ? (d.sources ?? []) : filtered
                 // 恢复上次选择的线路
-                if let last = UserDefaults.standard.string(forKey: "lastLine_\(vodId)"),
+                if let last = UserDefaults.standard.string(forKey: "lastLine_\(wantId)"),
                    let idx = sources.firstIndex(where: { $0.playerId == last }) {
                     selSource = idx
                 } else {
                     selSource = 0
                 }
+                // 自动播放下一部：详情就绪后从第 1 集开始
+                if autoPlayPending {
+                    autoPlayPending = false
+                    playFirst()
+                }
             } catch {
+                guard wantId == vid else { return }
                 self.error = Txt.clean(error.localizedDescription)
             }
         }

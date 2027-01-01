@@ -62,7 +62,7 @@ struct SearchView: View {
                                 Image(systemName: "magnifyingglass")
                                     .font(.system(size: 12))
                                     .foregroundColor(.secondary)
-                                Text(s).font(.system(size: 14)).foregroundColor(.primary)
+                                Text(Txt.clean(s)).font(.system(size: 14)).foregroundColor(.primary)
                                 Spacer()
                             }
                             .padding(.horizontal, 16).padding(.vertical, 10)

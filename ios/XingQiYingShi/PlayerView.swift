@@ -49,9 +49,65 @@ final class PlayerRegistry {
     }
 }
 
-// 播放器：内嵌与全屏共享同一个 AVPlayer（session.player）
-// - 点右上角自定义全屏 / 左上角系统全屏都不会暂停、不会从头播，进度与播放状态完全连续
-// - 换集用 replaceCurrentItem 原地换源，系统全屏 presentation 不会被销毁（v0.2.6 修复黑屏）
+// 内嵌播放器 VC：屏蔽 AVPlayerViewController 自带的系统全屏入口（v0.2.8）
+// 只保留 App 右上角的自定义全屏按钮：那个全屏页带剧名 + 集数，且内嵌/全屏共用同一个播放器
+final class InlinePlayerVC: AVPlayerViewController {
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        // 私有开关双保险：部分 iOS 版本支持 setAllowsFullScreen:，直接禁用系统全屏
+        for name in ["setAllowsFullScreen:", "_setAllowsFullScreen:"] {
+            let sel = NSSelectorFromString(name)
+            if responds(to: sel) { perform(sel, with: false) }
+        }
+        hideFullScreenControls()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        hideFullScreenControls()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        hideFullScreenControls()
+        DispatchQueue.main.async { [weak self] in self?.hideFullScreenControls() }
+    }
+
+    /// 拦截系统全屏呈现（双击画面或残留手势触发时也不会进入黑屏系统全屏）
+    override func present(_ viewControllerToPresent: UIViewController, animated flag: Bool,
+                          completion: (() -> Void)? = nil) {
+        let cls = String(describing: type(of: viewControllerToPresent)).lowercased()
+        if cls.contains("fullscreen") { completion?(); return }
+        super.present(viewControllerToPresent, animated: flag, completion: completion)
+    }
+
+    /// 递归隐藏控制条里的系统全屏按钮（AVButton / FullscreenButton / 全屏）
+    func hideFullScreenControls() {
+        func walk(_ v: UIView) {
+            for sub in v.subviews {
+                let cls = String(describing: type(of: sub)).lowercased()
+                let ident = (sub.accessibilityIdentifier ?? "").lowercased()
+                let label = (sub.accessibilityLabel ?? "").lowercased()
+                let isFull = cls.contains("fullscreen")
+                    || ident.contains("fullscreen")
+                    || label.contains("full screen")
+                    || label.contains("全屏")
+                // 仅隐藏按钮级小视图，避免误伤整个控制条容器
+                if isFull, sub.frame.width <= 120, sub.frame.height <= 120 {
+                    sub.isHidden = true
+                    sub.alpha = 0
+                    sub.isUserInteractionEnabled = false
+                }
+                walk(sub)
+            }
+        }
+        walk(view)
+    }
+}
+
+// 播放器：内嵌与自定义全屏共享同一个 AVPlayer（session.player）
+// - 点右上角自定义全屏不会暂停、不会从头播，进度与播放状态完全连续
+// - 换集用 replaceCurrentItem 原地换源，全屏播放不被销毁
 // - headers：解析接口下发的 Referer/UA 等防盗链请求头
 // - onEnded：本集播完回调（入参是播完那一集的 URL，用于精确衔接下一集）
 // - onProgress：播放进度 0~1，供详情页在播到一半时后台预缓存下一集
@@ -132,8 +188,8 @@ struct PlayerView: UIViewControllerRepresentable {
         }
     }
 
-    func makeUIViewController(context: Context) -> AVPlayerViewController {
-        let vc = AVPlayerViewController()
+    func makeUIViewController(context: Context) -> InlinePlayerVC {
+        let vc = InlinePlayerVC()
         let player: AVPlayer
         if let s = session, let existing = s.player {
             player = existing
@@ -168,10 +224,11 @@ struct PlayerView: UIViewControllerRepresentable {
             PlayerRegistry.shared.register(player)
         }
         if !context.coordinator.lastPaused { player.playImmediately(atRate: 1.0) }
+        vc.hideFullScreenControls()
         return vc
     }
 
-    func updateUIViewController(_ vc: AVPlayerViewController, context: Context) {
+    func updateUIViewController(_ vc: InlinePlayerVC, context: Context) {
         let coord = context.coordinator
         coord.onEnded = onEnded
         coord.onProgress = onProgress
@@ -214,7 +271,7 @@ struct PlayerView: UIViewControllerRepresentable {
         }
     }
 
-    static func dismantleUIViewController(_ vc: AVPlayerViewController, coordinator: Coord) {
+    static func dismantleUIViewController(_ vc: InlinePlayerVC, coordinator: Coord) {
         if let ob = coordinator.endObserver {
             NotificationCenter.default.removeObserver(ob)
         }
@@ -273,10 +330,18 @@ struct FullScreenPlayer: View {
                         .frame(width: 40, height: 40)
                         .contentShape(Rectangle())
                 }
-                Text(session.title)
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundColor(.white)
-                    .lineLimit(1)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(session.filmTitle.isEmpty ? session.title : session.filmTitle)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(.white)
+                        .lineLimit(1)
+                    if !session.epTitle.isEmpty {
+                        Text(session.epTitle)
+                            .font(.system(size: 12))
+                            .foregroundColor(.white.opacity(0.78))
+                            .lineLimit(1)
+                    }
+                }
                 Spacer()
             }
             .padding(.horizontal, 6)

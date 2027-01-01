@@ -1,8 +1,213 @@
 import SwiftUI
 import UIKit
+import CommonCrypto
+import CryptoKit
 
-// MARK: - 海报加载器（自定义 URLSession：多 UA 回退、http→https 升级、Referer、自动重试、内存缓存）
-// 服务端图源可能整批死链（安卓同样加载不出）→ 失败时降级为首字占位卡
+// MARK: - 封面规则（对齐牛牛视频 1.7.0 的 /images/poster-rules 拦截逻辑）
+// 福利/传媒/吃瓜/午夜/AI短剧/滴滴/嗒嗒 等栏目的封面不是普通图片直链：
+// 原始 host 是“标记 host”（如 www.91gc.com、www.dle.com…），需要按服务端下发的规则
+//   1) 把域名改写为 origin（+ 原 path/query，部分需带规则指定的 UA）
+//   2) 按 mode 解码：rewrite_only / xor_100 / aes_raw / aes_base64 / aes_filename_md5
+// 才能拿到真实海报；直接请求原地址要么连不上、要么拿到密文（此前只能显示本地花字占位）。
+
+struct PosterRule: Codable {
+    let marker: String
+    let origin: String
+    let mode: String
+    let key: String?
+    let iv: String?
+    let userAgent: String?
+
+    enum CodingKeys: String, CodingKey {
+        case marker, origin, mode, key, iv
+        case userAgent = "user_agent"
+    }
+}
+
+struct PosterRulesData: Codable {
+    let version: String?
+    let rules: [PosterRule]?
+}
+
+final class PosterRuleStore {
+    static let shared = PosterRuleStore()
+    private let lock = NSLock()
+    private var map: [String: PosterRule] = [:]
+    private var loadTask: Task<Void, Never>?
+    private var loadedRemote = false
+    private let cacheKey = "posterRulesJSON_v1"
+
+    private init() {
+        if let d = UserDefaults.standard.data(forKey: cacheKey),
+           let data = try? JSONDecoder().decode(PosterDataBox.self, from: d),
+           let rs = data.rules, !rs.isEmpty {
+            apply(rs)
+        }
+        if map.isEmpty { apply(Self.builtinRules) }
+    }
+
+    /// 从缓存解码（保存的是 PosterRulesData 本体）
+    private struct PosterDataBox: Codable { let version: String?; let rules: [PosterRule]? }
+
+    func rule(for url: URL) -> PosterRule? {
+        guard let host = url.host?.lowercased(), !host.isEmpty else { return nil }
+        lock.lock(); defer { lock.unlock() }
+        if let r = map[host] { return r }
+        if host.hasPrefix("www.") { return map[String(host.dropFirst(4))] }
+        return map["www." + host]
+    }
+
+    /// 每个进程只拉一次服务端规则；失败时用内置兜底
+    func ensureLoaded() async {
+        if loadedRemote { return }
+        if let t = loadTask { await t.value; return }
+        let t = Task { [weak self] in
+            do {
+                let data = try await APIClient.shared.get(PosterRulesData.self, path: "images/poster-rules", query: [:])
+                if let rs = data.rules, !rs.isEmpty {
+                    self?.apply(rs)
+                    if let enc = try? JSONEncoder().encode(data) {
+                        UserDefaults.standard.set(enc, forKey: "posterRulesJSON_v1")
+                    }
+                }
+            } catch { }
+            self?.loadedRemote = true
+            self?.loadTask = nil
+        }
+        loadTask = t
+        await t.value
+    }
+
+    private func apply(_ rules: [PosterRule]) {
+        lock.lock()
+        for r in rules where !r.marker.isEmpty { map[r.marker.lowercased()] = r }
+        lock.unlock()
+    }
+
+    /// origin + 原始 encodedPath + 原始 encodedQuery（对齐 n4.e.n）
+    static func rewrittenURL(_ url: URL, rule: PosterRule) -> URL? {
+        let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        let path = comps?.percentEncodedPath ?? url.path
+        let q = comps?.percentEncodedQuery
+        var base = rule.origin
+        while base.hasSuffix("/") { base.removeLast() }
+        var s = base + (path.hasPrefix("/") ? path : "/" + path)
+        if let q, !q.isEmpty { s += "?" + q }
+        return URL(string: s)
+    }
+
+    // 内置兜底：2027-01-01 实测 /images/poster-rules 快照
+    static let builtinRules: [PosterRule] = [
+        PosterRule(marker: "www.91gc.com", origin: "https://mg00gx.xmyuen.com", mode: "aes_base64",
+                   key: "gFzviOY0zOxVq1cu", iv: "ZmA0Osl677UdSrl0", userAgent: nil),
+        PosterRule(marker: "www.dle.com", origin: "https://fwtnvtxbqkcr.asigoo.com", mode: "xor_100",
+                   key: "2020-zq3-888", iv: nil,
+                   userAgent: "Dalvik/2.1.0 (Linux; U; Android 10; NX659J Build/QKQ1.200405.002)"),
+        PosterRule(marker: "www.hgai.com", origin: "https://new2.bnghgs.cn", mode: "aes_raw",
+                   key: "f5d965df75336270", iv: "97b60394abc2fbe1",
+                   userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36 Edg/142.0.0.0"),
+        PosterRule(marker: "www.hsck.com", origin: "https://23.225.11.173:8443", mode: "rewrite_only",
+                   key: nil, iv: nil,
+                   userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36 Edg/142.0.0.0"),
+        PosterRule(marker: "www.mgsp.com", origin: "https://biii.winitss.cn", mode: "aes_filename_md5",
+                   key: nil, iv: nil, userAgent: "Dalvik/2.1.0"),
+        PosterRule(marker: "www.ppcg.com", origin: "https://pic.ollkqg.cn", mode: "aes_raw",
+                   key: "f5d965df75336270", iv: "97b60394abc2fbe1",
+                   userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36 Edg/142.0.0.0"),
+        PosterRule(marker: "www.xjimg.com", origin: "http://91.110.167.178:5613", mode: "rewrite_only",
+                   key: nil, iv: nil, userAgent: "Dart/3.4 (dart:io)"),
+    ]
+}
+
+enum PosterRuleDecoder {
+    static func isImage(_ d: Data) -> Bool {
+        guard d.count >= 12 else { return false }
+        let b = [UInt8](d.prefix(12))
+        if b[0] == 0x89 && b[1] == 0x50 && b[2] == 0x4E && b[3] == 0x47 { return true } // PNG
+        if b[0] == 0xFF && b[1] == 0xD8 { return true }                                  // JPEG
+        if b[0] == 0x47 && b[1] == 0x49 && b[2] == 0x46 { return true }                  // GIF
+        if b[0] == 0x42 && b[1] == 0x4D { return true }                                  // BMP
+        if b[0] == 0x52 && b[1] == 0x49 && b[2] == 0x46 && b[3] == 0x46 { return true }  // RIFF/WebP
+        if b[4] == 0x66 && b[5] == 0x74 && b[6] == 0x79 && b[7] == 0x70 { return true }  // ftyp/avif
+        return false
+    }
+
+    /// 解码规则响应字节；path 为原始 URL 的 path（aes_filename_md5 取文件名用）
+    static func decode(_ data: Data, path: String, rule: PosterRule) -> Data? {
+        if isImage(data) { return data }
+        let mode = rule.mode.lowercased()
+        switch mode {
+        case "rewrite_only":
+            return data
+        case "xor_100":
+            guard let k = rule.key?.data(using: .utf8), !k.isEmpty else { return nil }
+            let out = xorFirst100(data, key: k)
+            return isImage(out) ? out : nil
+        case "aes_raw", "aes_base64":
+            guard let k = rule.key?.data(using: .utf8), let iv = rule.iv?.data(using: .utf8),
+                  let dec = aesCBCDecrypt(data, key: k, iv: iv) else { return nil }
+            var out = dec
+            if mode == "aes_base64" {
+                // 解密结果是 base64 文本，再解一次才是图片字节
+                let text = String(decoding: dec, as: UTF8.self)
+                    .replacingOccurrences(of: "\n", with: "")
+                    .replacingOccurrences(of: "\r", with: "")
+                    .trimmingCharacters(in: .whitespaces)
+                guard let b = Data(base64Encoded: text, options: [.ignoreUnknownCharacters]) else { return nil }
+                out = b
+            }
+            return isImage(out) ? out : nil
+        case "aes_filename_md5":
+            // 文件名（去扩展名）的 MD5 同时当 key 与 iv
+            let base = ((path as NSString).lastPathComponent as NSString).deletingPathExtension
+            guard !base.isEmpty else { return nil }
+            let md5 = Data(Insecure.MD5.hash(data: Data(base.utf8)))
+            guard let dec = aesCBCDecrypt(data, key: md5, iv: md5) else { return nil }
+            return isImage(dec) ? dec : nil
+        default:
+            return nil
+        }
+    }
+
+    private static func xorFirst100(_ data: Data, key: Data) -> Data {
+        var out = data
+        let kb = [UInt8](key)
+        let n = min(100, out.count)
+        out.withUnsafeMutableBytes { raw in
+            guard let p = raw.bindMemory(to: UInt8.self).baseAddress else { return }
+            for i in 0..<n { p[i] ^= kb[i % kb.count] }
+        }
+        return out
+    }
+
+    private static func aesCBCDecrypt(_ data: Data, key: Data, iv: Data) -> Data? {
+        guard key.count == kCCKeySizeAES128, iv.count == kCCKeySizeAES128,
+              !data.isEmpty, data.count % kCCBlockSizeAES128 == 0 else { return nil }
+        var out = Data(count: data.count + kCCBlockSizeAES128)
+        var moved = 0
+        let st = out.withUnsafeMutableBytes { ob in
+            data.withUnsafeBytes { db in
+                key.withUnsafeBytes { kb in
+                    iv.withUnsafeBytes { ib in
+                        CCCrypt(CCOperation(kCCDecrypt),
+                                CCAlgorithm(kCCAlgorithmAES),
+                                CCOptions(kCCOptionPKCS7Padding),
+                                kb.baseAddress, kCCKeySizeAES128,
+                                ib.baseAddress,
+                                db.baseAddress, data.count,
+                                ob.baseAddress, out.count,
+                                &moved)
+                    }
+                }
+            }
+        }
+        guard st == kCCSuccess, moved > 0 else { return nil }
+        return out.prefix(moved)
+    }
+}
+
+// MARK: - 海报加载器（自定义 URLSession：规则图床解码、多 UA 回退、http→https 升级、自动重试、内存缓存）
+// 服务端图源可能整批死链 → 失败时降级为本地花字封面
 
 final class PosterImageCache {
     static let shared = PosterImageCache()
@@ -85,7 +290,34 @@ struct PosterImage: View {
         image = nil
         failed = false
 
-        // UA 顺序：先安卓 okhttp（部分图床只放行移动 App UA），再 iOS 浏览器 UA
+        // 1) 规则图床（牛牛 1.7.0 同款）：先按 /images/poster-rules 改写域名并解码
+        //    覆盖 福利/传媒/吃瓜/午夜/AI短剧/滴滴/嗒嗒 等栏目封面
+        await PosterRuleStore.shared.ensureLoaded()
+        for c in candidates {
+            if Task.isCancelled { return }
+            guard let orig = URL(string: c), let rule = PosterRuleStore.shared.rule(for: orig) else { continue }
+            guard let target = PosterRuleStore.rewrittenURL(orig, rule: rule) else { continue }
+            var req = URLRequest(url: target)
+            req.timeoutInterval = 20
+            req.setValue("*/*", forHTTPHeaderField: "Accept")
+            if let ua = rule.userAgent, !ua.isEmpty {
+                req.setValue(ua, forHTTPHeaderField: "User-Agent")
+            }
+            do {
+                let (data, resp) = try await URLSession.shared.data(for: req)
+                if let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+                   let decoded = PosterRuleDecoder.decode(data, path: orig.path, rule: rule),
+                   let img = UIImage(data: decoded) {
+                    PosterImageCache.shared.set(orig, img)
+                    if gen == attempt { self.image = img }
+                    return
+                }
+            } catch {
+                if Task.isCancelled { return }
+            }
+        }
+
+        // 2) 普通图床：UA 顺序先安卓 okhttp（部分图床只放行移动 App UA），再 iOS 浏览器 UA
         let agents: [String?] = [
             "okhttp/4.9.0",
             "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",

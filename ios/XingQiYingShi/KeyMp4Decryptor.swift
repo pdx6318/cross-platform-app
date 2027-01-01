@@ -41,7 +41,7 @@ enum KeyMp4Decryptor {
 
         // 2. 逐 track 收集样本表并解密 mdat 区间（在内存副本上改写）
         var out = data
-        let traks = findBoxes(moov.children ?? [], "trak") ?? []
+        let traks = (moov.children ?? []).filter { $0.type == "trak" }
         var doneTracks = 0
         for trak in traks {
             try decryptTrack(trak, fileData: &out, key: key)
@@ -160,28 +160,32 @@ enum KeyMp4Decryptor {
 
     // AES-128-CTR 解密（FFmpeg av_aes_ctr 等价：IV16 为初值，128 位计数器递增）
     private static func aesCtr(_ data: Data, key: Data, iv: Data) throws -> Data {
-        var out = Data(count: data.count)
-        var updated = false
-        let status = out.withUnsafeMutableBytes { ob -> CCCryptorStatus in
-            key.withUnsafeBytes { kb -> CCCryptorStatus in
-                iv.withUnsafeBytes { ib -> CCCryptorStatus in
-                    var cryptor: CCCryptorRef? = nil
-                    let cr = CCCryptorCreateWithMode(
-                        CCOperation(kCCDecrypt), CCMode(kCCModeCTR), CCAlgorithm(kCCAlgorithmAES),
-                        CCPadding(ccNoPadding), ib.baseAddress, kb.baseAddress, key.count,
-                        nil, 0, 0, 0, &cryptor)
-                    guard cr == kCCSuccess, let c = cryptor else { return kCCParamError }
-                    defer { CCCryptorRelease(c) }
-                    var outLen = 0
-                    let ur = CCCryptorUpdate(c, data.withUnsafeBytes { $0.baseAddress },
-                                             data.count, ob.baseAddress, data.count, &outLen)
-                    updated = (ur == kCCSuccess)
-                    return ur == kCCSuccess ? kCCSuccess : kCCParamError
+        let keyBytes: [UInt8] = Array(key)
+        let ivBytes: [UInt8] = Array(iv.prefix(16))
+        let inBytes: [UInt8] = Array(data)
+        var outBytes = [UInt8](repeating: 0, count: inBytes.count)
+        var outLen = 0
+        let status: CCCryptorStatus = outBytes.withUnsafeMutableBytes { ob in
+            inBytes.withUnsafeMutableBytes { ibp in
+                keyBytes.withUnsafeBytes { kbp in
+                    ivBytes.withUnsafeBytes { ivp in
+                        var cryptor: CCCryptorRef? = nil
+                        let cr = CCCryptorCreateWithMode(
+                            CCOperation(kCCDecrypt), CCMode(kCCModeCTR), CCAlgorithm(kCCAlgorithmAES),
+                            CCPadding(ccNoPadding), ivp.baseAddress, kbp.baseAddress, keyBytes.count,
+                            nil, 0, 0, 0, &cryptor)
+                        if cr != kCCSuccess { return CCCryptorStatus(cr) }
+                        defer { CCCryptorRelease(cryptor) }
+                        guard let c = cryptor else { return CCCryptorStatus(kCCParamError) }
+                        let ur = CCCryptorUpdate(c, ibp.baseAddress, inBytes.count,
+                                                 ob.baseAddress, outBytes.count, &outLen)
+                        return CCCryptorStatus(ur)
+                    }
                 }
             }
         }
-        guard status == kCCSuccess, updated else { throw APIError(message: "解密失败") }
-        return out
+        guard status == kCCSuccess, outLen > 0 else { throw APIError(message: "解密失败") }
+        return Data(outBytes.prefix(outLen))
     }
 
     // MARK: - moov 重写
@@ -288,7 +292,7 @@ enum KeyMp4Decryptor {
             var out = Data()
             var size = UInt32(body.count + 8)
             out.appendBE32(size)
-            out.append(type.utf8.prefix(4))
+            out.append(contentsOf: type.utf8.prefix(4))
             out.append(body)
             return out
         }

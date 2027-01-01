@@ -126,6 +126,10 @@ struct DetailView: View {
             }
         }
         .onAppear { if detail == nil { load() } }
+        // 退出详情页兜底：暂停全部播放器（全屏播放打开时本回调也会触发，此时 showPlayer==true 跳过）
+        .onDisappear {
+            if !showPlayer { PlayerRegistry.shared.pauseAll() }
+        }
     }
 
     // MARK: - 顶部播放区（未播放：封面+播放按钮；播放中：内嵌播放器+全屏按钮）

@@ -22,22 +22,13 @@ jobs:
       - name: Build app (unsigned, device SDK)
         run: |
           set -e
-          xcodebuild \
-            -project ios/XingQiYingShi.xcodeproj \
-            -target XingQiYingShi \
-            -configuration Release \
-            -sdk iphoneos \
-            SYMROOT="$PWD/build/Products" \
-            OBJROOT="$PWD/build/Intermediates" \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGN_IDENTITY="" \
-            build
+          xcodebuild             -project ios/XingQiYingShi.xcodeproj             -target XingQiYingShi             -configuration Release             -sdk iphoneos             SYMROOT="$PWD/build/Products"             OBJROOT="$PWD/build/Intermediates"             CODE_SIGNING_ALLOWED=NO             CODE_SIGN_IDENTITY=""             build
 
       - name: Package unsigned IPA
         run: |
           set -e
           APP_NAME=XingQiYingShi
-          VERSION=$(grep -m1 "MARKETING_VERSION" ios/XingQiYingShi.xcodeproj/project.pbxproj | sed 's/.*= \(.*\);/\1/' | tr -d ' ')
+          VERSION=$(grep -m1 "MARKETING_VERSION" ios/XingQiYingShi.xcodeproj/project.pbxproj | sed 's/.*= \(.*\);//' | tr -d ' ')
           echo "IPA_VERSION=$VERSION" >> "$GITHUB_ENV"
           mkdir -p build/Payload
           cp -R "build/Products/Release-iphoneos/$APP_NAME.app" build/Payload/
@@ -51,6 +42,6 @@ jobs:
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: XingQiYingShi-${{ env.IPA_VERSION }}-unsigned
+          name: xingqi-ipa
           path: build/*.ipa
           if-no-files-found: error

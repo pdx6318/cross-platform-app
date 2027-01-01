@@ -31,6 +31,17 @@ struct VodItem: Decodable, Identifiable, Hashable {
         vodBehind = try? c.decode(String.self, forKey: .vodBehind)
     }
 
+    /// 便捷构造（历史记录/本地数据转卡片入口用）
+    init(vodId: Int, vodName: String?, vodPic: String?,
+         vodRemarks: String? = nil, vodScore: String? = nil, vodBehind: String? = nil) {
+        self.vodId = vodId
+        self.vodName = vodName
+        self.vodPic = vodPic
+        self.vodRemarks = vodRemarks
+        self.vodScore = vodScore
+        self.vodBehind = vodBehind
+    }
+
     static func flexInt(_ c: KeyedDecodingContainer<CodingKeys>, _ k: CodingKeys) -> Int? {
         if let i = try? c.decode(Int.self, forKey: k) { return i }
         if let s = try? c.decode(String.self, forKey: k) { return Int(s) }

@@ -505,7 +505,7 @@ struct DetailView: View {
                 let (media, okIdx) = try await resolveBest(ep: next, startIdx: lineIdx,
                                                            decrypt: true, silent: true)
                 guard !Task.isCancelled, wantVod == self.vid else { return }
-                prefetched[next.id] = (media, okIdx)
+                prefetched[next.id] = PrefetchedEp(media: media, lineIdx: okIdx)
             } catch {
                 // 预取失败不打扰当前播放；到结尾时仍走正常解析/换线路流程
             }

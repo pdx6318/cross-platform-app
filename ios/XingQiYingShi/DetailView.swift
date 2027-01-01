@@ -31,7 +31,7 @@ struct DetailView: View {
 
                         // 海报 + 信息（安卓版样式）
                         HStack(alignment: .top, spacing: 12) {
-                            PosterImage(urlString: d.vodPic)
+                            PosterImage(urlString: d.vodPic, placeholderText: showTitle)
                                 .frame(width: 110, height: 154)
                                 .clipShape(RoundedRectangle(cornerRadius: 8))
                             VStack(alignment: .leading, spacing: 6) {
@@ -136,7 +136,7 @@ struct DetailView: View {
             .frame(height: h)
         } else {
             ZStack {
-                PosterImage(urlString: d.vodPic)
+                PosterImage(urlString: d.vodPic, placeholderText: showTitle)
                     .scaledToFill()
                 Color.black.opacity(0.4)
                 Button {

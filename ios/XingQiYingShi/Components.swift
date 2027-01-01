@@ -183,7 +183,8 @@ enum PosterRuleDecoder {
     private static func aesCBCDecrypt(_ data: Data, key: Data, iv: Data) -> Data? {
         guard key.count == kCCKeySizeAES128, iv.count == kCCKeySizeAES128,
               !data.isEmpty, data.count % kCCBlockSizeAES128 == 0 else { return nil }
-        var out = Data(count: data.count + kCCBlockSizeAES128)
+        let outLen = data.count + kCCBlockSizeAES128
+        var out = Data(count: outLen)
         var moved = 0
         let st = out.withUnsafeMutableBytes { ob in
             data.withUnsafeBytes { db in
@@ -195,7 +196,7 @@ enum PosterRuleDecoder {
                                 kb.baseAddress, kCCKeySizeAES128,
                                 ib.baseAddress,
                                 db.baseAddress, data.count,
-                                ob.baseAddress, out.count,
+                                ob.baseAddress, outLen,
                                 &moved)
                     }
                 }

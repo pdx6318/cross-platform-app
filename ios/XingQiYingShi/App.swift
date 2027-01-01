@@ -1,7 +1,16 @@
 import SwiftUI
 
+// 屏幕翻转：全屏播放时允许旋转，其余场景锁定竖屏
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication,
+                     supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+        OrientationState.shared.allowLandscape ? .allButUpsideDown : .portrait
+    }
+}
+
 @main
 struct XingQiYingShiApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @AppStorage("colorSchemeSetting") private var colorSchemeSetting = "system"
     @AppStorage("launchPass") private var launchPass = ""
     @AppStorage("incognito") private var incognito = false

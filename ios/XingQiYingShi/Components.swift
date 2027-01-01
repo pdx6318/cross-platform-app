@@ -204,7 +204,9 @@ struct HomeRowView: View {
             .padding(.horizontal)
 
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 10) {
+                // 即时 HStack：LazyHStack 在左右滑动时会把划过的卡片剔除，
+                // 表现为「只能划 5-6 个」/划回来变成空白；行内卡片数量少，直接全量渲染
+                HStack(spacing: 10) {
                     ForEach(row.list ?? []) { item in
                         Button { onTap(item) } label: { VodCard(item: item) }
                             .buttonStyle(.plain)

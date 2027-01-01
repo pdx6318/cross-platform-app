@@ -25,12 +25,14 @@ final class PlaySession: ObservableObject {
     var onProgress: ((Double) -> Void)?
     /// 内嵌与全屏共用的播放器：点全屏只换挂载的 VC，绝不暂停、绝不从头播
     var player: AVPlayer?
-    /// 长按加速（对齐红果）：长按 2×、上滑锁定、锁定后下滑退出；提示由 SpeedOverlay 绘制
+    /// 长按加速（对齐红果）：长按 2×、上滑锁定、锁定后下滑、松手退出；提示由 SpeedOverlay 绘制
     @Published var speedLocked = false
     @Published var speedState: SpeedHUDState = .none
     var speedOriginalRate: Float = 1.0
     /// 续播：待跳转的秒数（PlayerView 创建/换源后应用一次）
     var pendingSeek: Double? = nil
+    /// 续播 seek 进行中（用于 2 秒兜底起播，防止停在暂停）
+    var resumeApplying = false
     /// 每秒播放秒数/总时长回调，用于记住续播进度
     var onTime: ((Double, Double) -> Void)?
 }
@@ -548,7 +550,8 @@ struct DetailView: View {
         session.epTitle = epName
         session.hint = nil
         // 续播秒数交给 PlayerView 在新 item 上应用一次
-        session.pendingSeek = pendingSeek > 1 ? pendingSeek : nil
+        let resumeSec = pendingSeek
+        session.pendingSeek = resumeSec > 1 ? resumeSec : nil
         pendingSeek = 0
         // 注意：不强制关全屏——全屏看到结尾自动衔接下一集时保持全屏，只换播放源
         HistoryStore.shared.record(vodId: vid,
@@ -556,6 +559,9 @@ struct DetailView: View {
                                    pic: detail?.vodPic,
                                    lineName: lineName(sources[selSource]),
                                    epName: epName)
+        if resumeSec > 1 {
+            HistoryStore.shared.restoreProgress(vodId: vid, epName: epName, seconds: resumeSec)
+        }
         if UserDefaults.standard.object(forKey: "rememberLastLine") == nil
             || UserDefaults.standard.bool(forKey: "rememberLastLine") {
             UserDefaults.standard.set(sources[selSource].playerId ?? "", forKey: "lastLine_\(vid)")

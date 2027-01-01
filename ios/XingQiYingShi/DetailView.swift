@@ -25,9 +25,14 @@ final class PlaySession: ObservableObject {
     var onProgress: ((Double) -> Void)?
     /// 内嵌与全屏共用的播放器：点全屏只换挂载的 VC，绝不暂停、绝不从头播
     var player: AVPlayer?
-    /// 长按加速：按住 2×，按住下滑锁定 2×；锁定态跨内嵌/全屏共享，点击提示条恢复原倍速
+    /// 长按加速（对齐红果）：长按 2×、上滑锁定、锁定后下滑退出；提示由 SpeedOverlay 绘制
     @Published var speedLocked = false
+    @Published var speedState: SpeedHUDState = .none
     var speedOriginalRate: Float = 1.0
+    /// 续播：待跳转的秒数（PlayerView 创建/换源后应用一次）
+    var pendingSeek: Double? = nil
+    /// 每秒播放秒数/总时长回调，用于记住续播进度
+    var onTime: ((Double, Double) -> Void)?
 }
 
 // 详情页：对齐安卓版布局——顶部内嵌 16:9 播放器，下方海报信息/导演主演/简介/线路 chips/选集网格
@@ -64,14 +69,22 @@ struct DetailView: View {
     @State private var prefetched: [String: PrefetchedEp] = [:]
     @State private var prefetchTask: Task<Void, Never>?
     @State private var prefetchKey: String?
+    /// 首页「继续观看」带来的续播位置
+    @State private var resumeEpName: String?
+    @State private var resumeSeconds: Double = 0
+    @State private var lastProgressSave: Date = .distantPast
 
     /// - listNext：从分类列表页进入时带上的「当前影片之后的列表」，用于「播完后播放下一部」
     /// - typeId：栏目 id 提示（详情页 /detail 也带 type_id，这里作为兜底）
-    init(vodId: Int, title: String, listNext: [VodItem] = [], typeId: Int? = nil) {
+    /// - resumeEpName / resumeSeconds：从观看历史进入时直接跳到原集原进度
+    init(vodId: Int, title: String, listNext: [VodItem] = [], typeId: Int? = nil,
+         resumeEpName: String? = nil, resumeSeconds: Double = 0) {
         _vid = State(initialValue: vodId)
         _vtitle = State(initialValue: title)
         _vnext = State(initialValue: listNext)
         _typeHint = State(initialValue: typeId)
+        _resumeEpName = State(initialValue: resumeEpName)
+        _resumeSeconds = State(initialValue: resumeSeconds)
     }
 
     private var showTitle: String {
@@ -196,15 +209,20 @@ struct DetailView: View {
             // 播完回调统一走这里（内嵌/全屏都调它）；只接受「当前正在播的那一集」的结束事件
             session.onEnded = { endedURL in playNext(from: endedURL) }
             session.onProgress = { maybePrefetchNext(progress: $0) }
+            session.onTime = { sec, dur in saveProgress(seconds: sec, duration: dur) }
             if detail == nil && error == nil { load() }
         }
         // 退出详情页兜底：暂停全部播放器（全屏播放打开时本回调也会触发，此时 showPlayer==true 跳过）
         .onDisappear {
             if !showPlayer {
+                saveProgress(seconds: session.player?.currentTime().seconds ?? 0,
+                             duration: session.player?.currentItem?.duration.seconds ?? 0,
+                             force: true)
                 PlayerRegistry.shared.pauseAll()
                 resetPrefetch()
                 session.onEnded = nil
                 session.onProgress = nil
+                session.onTime = nil
             }
         }
     }
@@ -221,7 +239,10 @@ struct DetailView: View {
                 PlayerView(url: cp.url, headers: cp.headers,
                            session: session, active: !showPlayer,
                            onEnded: { playNext(from: $0) },
-                           onProgress: { if !showPlayer { maybePrefetchNext(progress: $0) } })
+                           onProgress: { if !showPlayer { maybePrefetchNext(progress: $0) } },
+                           onTime: { session.onTime?($0, $1) })
+                // 倍速快进提示（SwiftUI 层，内嵌/全屏都能显示，不挡画面）
+                SpeedOverlay(session: session, compact: true)
                 VStack {
                     HStack(spacing: 0) {
                         // 左上角自定义全屏按钮：位置与 44×44 点击区对齐原系统全屏按钮
@@ -446,8 +467,39 @@ struct DetailView: View {
         play(first)
     }
 
+    /// 从观看历史进入：按记忆的集名定位，并带上原播放秒数
+    private func playInitial() {
+        if let name = resumeEpName, !name.isEmpty,
+           let eps = sources.first?.episodes, !eps.isEmpty {
+            let clean = Txt.clean(name)
+            if let ep = eps.first(where: { Txt.clean($0.name) == clean })
+                ?? eps.first(where: { Txt.clean($0.name).contains(clean) || clean.contains(Txt.clean($0.name)) }) {
+                pendingSeek = resumeSeconds
+                resumeSeconds = 0
+                play(ep)
+                return
+            }
+        }
+        playFirst()
+    }
+
+    /// 记住当前播放秒数（节流 3 秒写一次；换集/退出时强制写）
+    private func saveProgress(seconds: Double, duration: Double, force: Bool = false) {
+        guard seconds > 0, duration > 2, seconds < duration - 2, let ep = currentEp else { return }
+        if !force, Date().timeIntervalSince(lastProgressSave) < 3 { return }
+        lastProgressSave = Date()
+        HistoryStore.shared.updateProgress(vodId: vid, epName: Txt.clean(ep.name),
+                                           seconds: seconds, duration: duration)
+    }
+
     private func play(_ ep: Episode) {
         guard !resolving, !sources.isEmpty, let raw = ep.url else { return }
+        // 切集前先落盘上一集进度
+        if currentEp != nil {
+            saveProgress(seconds: session.player?.currentTime().seconds ?? 0,
+                         duration: session.player?.currentItem?.duration.seconds ?? 0,
+                         force: true)
+        }
         // 仅允许 Wi-Fi 播放：限制新发起的网络播放，本地视频不受影响
         if UserDefaults.standard.bool(forKey: "wifiPlay") && NetCheck.isExpensive() {
             resolveError = "当前为蜂窝网络，已开启「仅允许 Wi-Fi 播放」"
@@ -493,6 +545,9 @@ struct DetailView: View {
         session.filmTitle = showTitle
         session.epTitle = epName
         session.hint = nil
+        // 续播秒数交给 PlayerView 在新 item 上应用一次
+        session.pendingSeek = pendingSeek > 1 ? pendingSeek : nil
+        pendingSeek = 0
         // 注意：不强制关全屏——全屏看到结尾自动衔接下一集时保持全屏，只换播放源
         HistoryStore.shared.record(vodId: vid,
                                    title: showTitle,
@@ -640,6 +695,12 @@ struct DetailView: View {
         session.filmTitle = vtitle
         session.epTitle = ""
         session.hint = nil
+        session.pendingSeek = nil
+        session.speedLocked = false
+        session.speedState = .none
+        session.player?.rate = session.speedOriginalRate
+        resumeEpName = nil
+        resumeSeconds = 0
         resolveError = nil
         expandIntro = false
         autoPlayPending = true
@@ -751,10 +812,10 @@ struct DetailView: View {
                 } else {
                     selSource = 0
                 }
-                // 自动播放下一部：详情就绪后从第 1 集开始
+                // 自动播放：从观看历史进入时跳回原集原进度，否则播第 1 集
                 if autoPlayPending {
                     autoPlayPending = false
-                    playFirst()
+                    playInitial()
                 }
             } catch {
                 guard wantId == vid else { return }

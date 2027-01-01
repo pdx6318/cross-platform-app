@@ -164,3 +164,30 @@ enum VodPayload {
         return try JSONDecoder().decode(VodListResp.self, from: data)
     }
 }
+
+// 榜单项：/rank?type_id=&order= 返回字段
+struct RankItem: Decodable, Identifiable {
+    let vodId: Int
+    let vodName: String?
+    let vodClass: String?
+    let vodPic: String?
+    let vodActor: String?
+    let vodBlurb: String?
+    let vodRemarks: String?
+    let vodArea: String?
+    let vodYear: String?
+
+    var id: Int { vodId }
+
+    enum CodingKeys: String, CodingKey {
+        case vodId = "vod_id"
+        case vodName = "vod_name"
+        case vodClass = "vod_class"
+        case vodPic = "vod_pic"
+        case vodActor = "vod_actor"
+        case vodBlurb = "vod_blurb"
+        case vodRemarks = "vod_remarks"
+        case vodArea = "vod_area"
+        case vodYear = "vod_year"
+    }
+}

@@ -355,20 +355,18 @@ enum PlayResolver {
         return m
     }
 
-    /// 解析请求（带重试）：短剧解析接口偶发超时/网络错误时自动再试一次
-    /// 但返回空 url / 缺密钥属于服务端确定没给片源（重试多少次都一样）→ 立即失败，别让用户白等第二轮
+    /// 解析请求（带重试）：短剧解析接口偶发返回空 url / 超时（上游时好时坏，实测同一集隔一会儿又能出片源）
+    /// → 空 url 也再试一次，避免把瞬时无源当成永久无源
     private static func fetchParse(_ tpl: String, param: String? = nil, headers: [String: String], appendType: Bool) async throws -> ResolvedMedia {
         var lastError: Error = APIError(message: "线路暂无片源，请换一条线路")
         for attempt in 0..<2 {
             if attempt > 0 {
-                try? await Task.sleep(nanoseconds: 700_000_000)
+                try? await Task.sleep(nanoseconds: 600_000_000)
             }
             do {
                 return try await fetchParseOnce(tpl, param: param, headers: headers, appendType: appendType)
             } catch {
                 lastError = error
-                let msg = (error as? APIError)?.message ?? ""
-                if msg.contains("暂无片源") || msg.contains("缺少密钥") { break }
             }
         }
         throw lastError

@@ -116,11 +116,13 @@ final class PlayConfig {
     private(set) var loaded = false
     private var loadingTask: Task<Void, Never>?
 
-    // 三步源：player_id → 配置里的 src 键（对应安卓 VideoParser.getSrcByPlayerId）
+    // 三步源：player_id → 配置里的 src 键（对齐安卓 1.7.0 VideoParser.getSrcByPlayerIdFromConfig）
     static let threeStepMap: [String: String] = [
         "pp": "src3", "madou": "src4", "douban": "src5", "juzi": "src6",
         "shanju": "src8", "ningmeng": "src9", "shizi": "src10",
-        "paopao": "src11", "leidian": "src12",
+        "paopao": "src11", "leidian": "src12", "dle": "src13",
+        "nnzy1": "src14", "nnzy2": "src15", "nnzy3": "src16", "nnzy4": "src17",
+        "nnzy5": "src18", "nnzy6": "src19", "nnzy7": "src20",
     ]
 
     init() { loadFallback() }
@@ -226,6 +228,14 @@ final class PlayConfig {
             "src10": SrcEntry(yUrl: "http://116.211.150.40:856/newzhenxiang/jx.php?id=", eUrl: "http://116.211.150.40:856/newzhenxiang/jx2.php", sUrl: "http://116.211.150.40:856/newzhenxiang/jx3.php", enable: 0),
             "src11": SrcEntry(yUrl: "http://116.211.150.40:856/duanju/dj.php?id=", eUrl: "http://116.211.150.40:856/duanju/dj2.php", sUrl: "http://116.211.150.40:856/duanju/dj3.php", enable: 1),
             "src12": SrcEntry(yUrl: "http://91.110.167.178:199/mg/jx.php?id=", eUrl: "http://91.110.167.178:199/mg/jx2.php", sUrl: "http://91.110.167.178:199/mg/jx3.php", enable: 1),
+            "src13": SrcEntry(yUrl: "http://91.110.167.178:856/dljx/jx.php?id=", eUrl: "http://91.110.167.178:856/dljx/jx2.php", sUrl: "http://91.110.167.178:856/dljx/jx3.php", enable: 1),
+            "src14": SrcEntry(yUrl: "http://116.211.150.40:856/mg/jx.php?id=", eUrl: "http://116.211.150.40:856/mg/jx2.php", sUrl: "http://116.211.150.40:856/mg/jx3.php", enable: 1),
+            "src15": SrcEntry(yUrl: "http://116.211.150.40:856/mg/jx.php?id=", eUrl: "http://116.211.150.40:856/mg/jx2.php", sUrl: "http://116.211.150.40:856/mg/jx3.php", enable: 1),
+            "src16": SrcEntry(yUrl: "http://116.211.150.40:856/mg/jx.php?id=", eUrl: "http://116.211.150.40:856/mg/jx2.php", sUrl: "http://116.211.150.40:856/mg/jx3.php", enable: 1),
+            "src17": SrcEntry(yUrl: "http://116.211.150.40:856/mg/jx.php?id=", eUrl: "http://116.211.150.40:856/mg/jx2.php", sUrl: "http://116.211.150.40:856/mg/jx3.php", enable: 1),
+            "src18": SrcEntry(yUrl: "http://116.211.150.40:856/mg/jx.php?id=", eUrl: "http://116.211.150.40:856/mg/jx2.php", sUrl: "http://116.211.150.40:856/mg/jx3.php", enable: 1),
+            "src19": SrcEntry(yUrl: "http://116.211.150.40:856/mg/jx.php?id=", eUrl: "http://116.211.150.40:856/mg/jx2.php", sUrl: "http://116.211.150.40:856/mg/jx3.php", enable: 1),
+            "src20": SrcEntry(yUrl: "http://116.211.150.40:856/mg/jx.php?id=", eUrl: "http://116.211.150.40:856/mg/jx2.php", sUrl: "http://116.211.150.40:856/mg/jx3.php", enable: 1),
         ]
     }
 }

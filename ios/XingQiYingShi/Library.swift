@@ -335,9 +335,58 @@ struct DownloadItem: Codable, Identifiable {
     var progress: Double = 0
     var state: State = .downloading
     var localPath: String?
+    var typeId: Int? = nil        // 所属栏目 id（用于「我的下载」按栏目分类）
+    var pic: String? = nil        // 剧集封面（用于「我的下载」图文卡片）
 
     enum Kind: String, Codable { case file, hls, keymp4 }
-    enum State: String, Codable { case downloading = "下载中", done = "已完成", failed = "失败" }
+    enum State: String, Codable {
+        case waiting = "排队中"
+        case downloading = "下载中"
+        case done = "已完成"
+        case failed = "失败"
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, vodId, title, epName, remoteURLString, kind, headers, cryptKey
+        case progress, state, localPath, typeId, pic
+    }
+
+    /// 兼容旧版本持久化的下载记录（新增 typeId/pic/waiting 字段）
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        vodId = try c.decode(Int.self, forKey: .vodId)
+        title = try c.decode(String.self, forKey: .title)
+        epName = try c.decode(String.self, forKey: .epName)
+        remoteURLString = try c.decode(String.self, forKey: .remoteURLString)
+        kind = (try? c.decode(Kind.self, forKey: .kind)) ?? .file
+        headers = (try? c.decode([String: String].self, forKey: .headers)) ?? [:]
+        cryptKey = try? c.decode(String.self, forKey: .cryptKey)
+        progress = (try? c.decode(Double.self, forKey: .progress)) ?? 0
+        state = (try? c.decode(State.self, forKey: .state)) ?? .failed
+        localPath = try? c.decode(String.self, forKey: .localPath)
+        typeId = try? c.decode(Int.self, forKey: .typeId)
+        pic = try? c.decode(String.self, forKey: .pic)
+    }
+
+    init(id: String, vodId: Int, title: String, epName: String, remoteURLString: String,
+         kind: Kind = .file, headers: [String: String] = [:], cryptKey: String? = nil,
+         progress: Double = 0, state: State = .downloading, localPath: String? = nil,
+         typeId: Int? = nil, pic: String? = nil) {
+        self.id = id
+        self.vodId = vodId
+        self.title = title
+        self.epName = epName
+        self.remoteURLString = remoteURLString
+        self.kind = kind
+        self.headers = headers
+        self.cryptKey = cryptKey
+        self.progress = progress
+        self.state = state
+        self.localPath = localPath
+        self.typeId = typeId
+        self.pic = pic
+    }
 
     var remoteURL: URL { URL(string: remoteURLString) ?? URL(fileURLWithPath: "/dev/null") }
     var localURL: URL? {
@@ -354,6 +403,8 @@ final class DownloadManager: ObservableObject {
     private var fileTasks: [String: URLSessionDownloadTask] = [:]
     private var fileDelegates: [String: FileDelegate] = [:]
     private var hlsCancelled: [String: Bool] = [:]
+    /// 同时最多 3 个活跃下载，避免「全部下载」一次拉几十集打满带宽/内存
+    private let maxConcurrent = 3
 
     init() {
         restore()
@@ -382,8 +433,8 @@ final class DownloadManager: ObservableObject {
                     x.state = .failed
                     x.localPath = nil
                 }
-            case .downloading:
-                // 上次会话的进行中任务无法跨进程恢复，标记失败可重新下载
+            case .downloading, .waiting:
+                // 上次会话的进行中/排队任务无法跨进程恢复，标记失败可重新下载
                 x.state = .failed
             default:
                 break
@@ -410,10 +461,10 @@ final class DownloadManager: ObservableObject {
     /// 发起下载。返回 nil=已开始；返回文案=拒绝原因（仅 Wi-Fi 限制等）
     @discardableResult
     func start(vodId: Int, title: String, epName: String, url: URL, headers: [String: String] = [:],
-               cryptKey: String? = nil) -> String? {
+               cryptKey: String? = nil, typeId: Int? = nil, pic: String? = nil) -> String? {
         let ep = Txt.clean(epName)
         let id = "\(vodId)_\(ep)"
-        // 已存在：进行中/已完成不重复开；失败过的任务自动重新开始
+        // 已存在：进行中/排队/已完成不重复开；失败过的任务自动重新开始
         if let idx = items.firstIndex(where: { $0.id == id }) {
             if items[idx].state == .failed {
                 items.remove(at: idx)
@@ -430,15 +481,30 @@ final class DownloadManager: ObservableObject {
             }
         }
         let kind: DownloadItem.Kind = cryptKey != nil ? .keymp4 : (isHLS(url) ? .hls : .file)
+        let active = items.filter { $0.state == .downloading || $0.state == .waiting }.count
         let item = DownloadItem(id: id, vodId: vodId,
                                 title: Txt.clean(title),
                                 epName: ep,
                                 remoteURLString: url.absoluteString,
                                 kind: kind,
                                 headers: headers,
-                                cryptKey: cryptKey)
+                                cryptKey: cryptKey,
+                                state: active < maxConcurrent ? .downloading : .waiting,
+                                typeId: typeId,
+                                pic: pic)
         items.insert(item, at: 0)
         persist()
+        if item.state == .downloading {
+            launch(item)
+        }
+        return nil
+    }
+
+    /// 按并发上限启动一个已入队的任务
+    private func launch(_ item: DownloadItem) {
+        let id = item.id
+        let url = item.remoteURL
+        let headers = item.headers
         // 本地文件（如已解密缓存）直接复制入库，不再走网络下载
         if url.isFileURL {
             let dest = downloadDir().appendingPathComponent(safeName(id) + ".mp4")
@@ -449,17 +515,30 @@ final class DownloadManager: ObservableObject {
             } catch {
                 fail(id)
             }
-            return nil
+            return
         }
-        switch kind {
+        switch item.kind {
         case .hls:
             startHLS(id: id, url: url, headers: headers)
         case .keymp4:
-            startKeyMp4(id: id, url: url, headers: headers, keyHex: cryptKey ?? "")
+            startKeyMp4(id: id, url: url, headers: headers, keyHex: item.cryptKey ?? "")
         case .file:
             startFile(id: id, url: url, headers: headers)
         }
-        return nil
+    }
+
+    /// 有任务结束/失败/取消时补位启动排队任务
+    private func pump() {
+        var slots = maxConcurrent - items.filter { $0.state == .downloading }.count
+        guard slots > 0 else { return }
+        // 按加入顺序（items 是倒序插入）取最早排队的任务
+        for item in items.reversed() where item.state == .waiting {
+            update(item.id) { $0.state = .downloading }
+            launch(item)
+            slots -= 1
+            if slots <= 0 { break }
+        }
+        persist()
     }
 
     private func isHLS(_ url: URL) -> Bool {
@@ -472,7 +551,26 @@ final class DownloadManager: ObservableObject {
         items.removeAll { $0.id == item.id }
         persist()
         _ = start(vodId: item.vodId, title: item.title, epName: item.epName,
-                  url: item.remoteURL, headers: item.headers, cryptKey: item.cryptKey)
+                  url: item.remoteURL, headers: item.headers, cryptKey: item.cryptKey,
+                  typeId: item.typeId, pic: item.pic)
+    }
+
+    /// 整部剧重试所有失败任务
+    func retryFailed(vodId: Int) {
+        let failed = items.filter { $0.vodId == vodId && $0.state == .failed }
+        for it in failed { retry(it) }
+    }
+
+    /// 删除整部剧的所有下载任务（含本地文件）
+    func removeGroup(vodId: Int) {
+        for it in items where it.vodId == vodId {
+            cancel(it)
+        }
+    }
+
+    /// 删除单个已完成/失败任务（含本地文件）
+    func remove(_ item: DownloadItem) {
+        cancel(item)
     }
 
     private func startFile(id: String, url: URL, headers: [String: String]) {
@@ -601,6 +699,7 @@ final class DownloadManager: ObservableObject {
         fileDelegates[id] = nil
         hlsCancelled[id] = nil
         persist()
+        pump()
     }
 
     func fail(_ id: String) {
@@ -609,6 +708,7 @@ final class DownloadManager: ObservableObject {
         fileDelegates[id] = nil
         hlsCancelled[id] = nil
         persist()
+        pump()
     }
 
     /// 取消（被用户主动取消）：停止任务并清理已落盘的半成品
@@ -625,6 +725,7 @@ final class DownloadManager: ObservableObject {
         }
         items.removeAll { $0.id == item.id }
         persist()
+        pump()
     }
 
     func clearDone() {
@@ -750,83 +851,348 @@ struct HistoryView: View {
 struct DownloadView: View {
     @ObservedObject private var dm = DownloadManager.shared
 
+    /// 0 = 按剧名分组；1 = 按栏目分类（栏目下仍按剧名分组）
+    @State private var mode = 0
+    @State private var keyword = ""
+    @State private var showSearch = false
+    @State private var selectedCategory: Int? = nil
+    @State private var collapsed: Set<Int> = []
+
+    private struct SeriesGroup {
+        let vodId: Int
+        let title: String
+        let typeId: Int?
+        let pic: String?
+        var items: [DownloadItem]
+    }
+
+    private struct CategoryGroup: Identifiable {
+        let id: Int
+        let name: String
+    }
+
+    /// 搜索过滤（剧名 / 集名 / 栏目名）
+    private var filtered: [DownloadItem] {
+        let k = keyword.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return dm.items.filter { it in
+            if mode == 1, let c = selectedCategory, it.typeId != c { return false }
+            if !k.isEmpty {
+                return it.title.lowercased().contains(k)
+                    || it.epName.lowercased().contains(k)
+                    || CategoryNames.name(for: it.typeId).lowercased().contains(k)
+            }
+            return true
+        }
+    }
+
+    /// 按剧名分组：保持最新任务的剧在前
+    private var groups: [SeriesGroup] {
+        var map: [Int: SeriesGroup] = [:]
+        var order: [Int] = []
+        for it in filtered {
+            if map[it.vodId] == nil {
+                let pic = it.pic ?? dm.items.first(where: { $0.vodId == it.vodId })?.pic
+                map[it.vodId] = SeriesGroup(vodId: it.vodId, title: it.title,
+                                            typeId: it.typeId, pic: pic, items: [])
+                order.append(it.vodId)
+            }
+            map[it.vodId]?.items.append(it)
+        }
+        return order.compactMap { map[$0] }
+    }
+
+    /// 当前下载里出现过的栏目（按剧分组顺序）
+    private var categories: [CategoryGroup] {
+        var seen = Set<Int>()
+        var out: [CategoryGroup] = []
+        for g in groups {
+            if let tid = g.typeId, !seen.contains(tid) {
+                seen.insert(tid)
+                out.append(CategoryGroup(id: tid, name: CategoryNames.name(for: tid)))
+            }
+        }
+        return out
+    }
+
+    private var doneCount: Int { dm.items.filter { $0.state == .done }.count }
+
     var body: some View {
-        Group {
-            if dm.items.isEmpty {
-                VStack(spacing: 10) {
-                    Image(systemName: "arrow.down.circle")
-                        .font(.system(size: 40)).foregroundColor(.secondary)
-                    Text("暂无下载任务").foregroundColor(.secondary)
+        VStack(spacing: 0) {
+            // 顶部：按剧名 / 按栏目 切换 + 搜索 + 清除已完成
+            HStack(spacing: 8) {
+                Picker("", selection: $mode) {
+                    Text("按剧名").tag(0)
+                    Text("按栏目").tag(1)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                List {
-                    ForEach(dm.items) { it in
-                        HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text(it.title).font(.system(size: 15, weight: .medium))
-                                    .foregroundColor(.primary).lineLimit(2)
-                                Text(it.epName.isEmpty ? "正片" : it.epName)
-                                    .font(.system(size: 12)).foregroundColor(.secondary)
-                                switch it.state {
-                                case .downloading:
-                                    ProgressView(value: it.progress)
-                                        .progressViewStyle(.linear).tint(.red)
-                                    Text(String(format: "下载中 %.0f%%", it.progress * 100))
-                                        .font(.system(size: 11)).foregroundColor(.secondary)
-                                case .done:
-                                    Text("已完成 · 可离线播放")
-                                        .font(.system(size: 11)).foregroundColor(.green)
-                                case .failed:
-                                    Text("下载失败")
-                                        .font(.system(size: 11)).foregroundColor(.red)
-                                }
-                            }
-                            Spacer()
-                            if it.state == .done, let u = it.localURL {
-                                NavigationLink {
-                                    LocalPlayerView(fileURL: u, title: it.title)
-                                } label: {
-                                    Image(systemName: "play.circle.fill")
-                                        .font(.system(size: 30)).foregroundColor(.red)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                            if it.state == .downloading {
-                                Button {
-                                    dm.cancel(it)
-                                } label: {
-                                    Image(systemName: "xmark.circle.fill")
-                                        .font(.system(size: 22)).foregroundColor(.secondary)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                            if it.state == .failed {
-                                Button {
-                                    dm.retry(it)
-                                } label: {
-                                    Image(systemName: "arrow.clockwise.circle.fill")
-                                        .font(.system(size: 22)).foregroundColor(.red)
-                                }
-                                .buttonStyle(.plain)
-                            }
+                .pickerStyle(.segmented)
+                .frame(maxWidth: .infinity)
+
+                Button {
+                    withAnimation { showSearch.toggle() }
+                    if !showSearch { keyword = "" }
+                } label: {
+                    Image(systemName: showSearch ? "xmark" : "magnifyingglass")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundColor(.primary)
+                        .frame(width: 32, height: 32)
+                        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 8))
+                }
+                .buttonStyle(.plain)
+
+                if doneCount > 0 {
+                    Button("清除已完成") { dm.clearDone() }
+                        .font(.system(size: 12)).foregroundColor(.red)
+                        .fixedSize()
+                }
+            }
+            .padding(.horizontal, 12).padding(.vertical, 8)
+
+            if showSearch {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass").font(.system(size: 14)).foregroundColor(.secondary)
+                    TextField("搜索已下载视频", text: $keyword)
+                        .font(.system(size: 14))
+                    if !keyword.isEmpty {
+                        Button { keyword = "" } label: {
+                            Image(systemName: "xmark.circle.fill").font(.system(size: 15)).foregroundColor(.secondary)
                         }
-                        .padding(.vertical, 2)
+                        .buttonStyle(.plain)
                     }
                 }
-                .listStyle(.plain)
+                .padding(.horizontal, 10).padding(.vertical, 8)
+                .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 8))
+                .padding(.horizontal, 12)
             }
+
+            if mode == 1 && !categories.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        catChip(id: nil, name: "全部")
+                        ForEach(categories, id: \.id) { c in
+                            catChip(id: c.id, name: c.name)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 4)
+                }
+            }
+
+            // 内容区
+            Group {
+                if dm.items.isEmpty {
+                    emptyState(icon: "arrow.down.circle", text: "暂无下载任务",
+                               sub: "在影片详情页点「下载全部」或选集下载")
+                } else if groups.isEmpty {
+                    emptyState(icon: "magnifyingglass", text: "未找到相关下载",
+                               sub: "换个关键词或栏目再试试")
+                } else {
+                    ScrollView {
+                        LazyVStack(spacing: 12) {
+                            if mode == 1, selectedCategory == nil {
+                                // 按栏目展示：每个栏目一个小标题 + 剧名分组
+                                ForEach(categories, id: \.id) { c in
+                                    let catGroups = groups.filter { $0.typeId == c.id }
+                                    VStack(alignment: .leading, spacing: 8) {
+                                        HStack(spacing: 6) {
+                                            Rectangle().fill(Color.red).frame(width: 3, height: 15)
+                                            Text(c.name).font(.system(size: 14, weight: .bold))
+                                            Text("\(catGroups.count) 部")
+                                                .font(.system(size: 11)).foregroundColor(.secondary)
+                                            Spacer()
+                                        }
+                                        ForEach(catGroups, id: \.vodId) { g in
+                                            groupCard(g)
+                                        }
+                                    }
+                                }
+                            } else {
+                                ForEach(groups, id: \.vodId) { g in
+                                    groupCard(g)
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 20)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .navigationTitle("我的下载")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            if dm.items.contains(where: { $0.state == .done }) {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("清除已完成") { dm.clearDone() }
-                        .font(.system(size: 14)).foregroundColor(.red)
+    }
+
+    private func catChip(id: Int?, name: String) -> some View {
+        let active = selectedCategory == id
+        return Button {
+            selectedCategory = id
+        } label: {
+            Text(name)
+                .font(.system(size: 13, weight: active ? .bold : .regular))
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .background(active ? Color.red : Color(.secondarySystemBackground),
+                            in: RoundedRectangle(cornerRadius: 14))
+                .foregroundColor(active ? .white : .primary)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func emptyState(icon: String, text: String, sub: String) -> some View {
+        VStack(spacing: 10) {
+            Image(systemName: icon).font(.system(size: 40)).foregroundColor(.secondary)
+            Text(text).font(.system(size: 15)).foregroundColor(.secondary)
+            Text(sub).font(.system(size: 12)).foregroundColor(.secondary.opacity(0.8))
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// 剧名分组卡片：封面 + 剧名 + 栏目 + 集数进度 + 展开集数列表 + 整剧操作
+    private func groupCard(_ g: SeriesGroup) -> some View {
+        let isCollapsed = collapsed.contains(g.vodId)
+        let done = g.items.filter { $0.state == .done }.count
+        let actives = g.items.filter { $0.state == .downloading }
+        let waiting = g.items.filter { $0.state == .waiting }.count
+        let failed = g.items.filter { $0.state == .failed }.count
+        let avg = actives.isEmpty ? 0 : actives.reduce(0) { $0 + $1.progress } / Double(actives.count)
+        let sorted = g.items.sorted { epSortKey($0.epName) < epSortKey($1.epName) }
+
+        return VStack(alignment: .leading, spacing: 0) {
+            Button {
+                if isCollapsed { collapsed.remove(g.vodId) } else { collapsed.insert(g.vodId) }
+            } label: {
+                HStack(alignment: .center, spacing: 10) {
+                    PosterImage(urlString: g.pic, placeholderText: g.title)
+                        .frame(width: 46, height: 62)
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(g.title)
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundColor(.primary).lineLimit(1)
+                        HStack(spacing: 5) {
+                            Text(CategoryNames.name(for: g.typeId))
+                                .font(.system(size: 11)).foregroundColor(.red)
+                            Text("·")
+                                .font(.system(size: 11)).foregroundColor(.secondary)
+                            Text("已下载 \(done)/\(g.items.count) 集")
+                                .font(.system(size: 11)).foregroundColor(.secondary)
+                            if failed > 0 {
+                                Text("· \(failed) 集失败").font(.system(size: 11)).foregroundColor(.orange)
+                            }
+                        }
+                        if !actives.isEmpty || waiting > 0 {
+                            ProgressView(value: avg)
+                                .progressViewStyle(.linear).tint(.red)
+                            Text(actives.isEmpty ? "排队中 \(waiting) 集"
+                                 : "下载中 \(actives.count) 集\(waiting > 0 ? " · 排队 \(waiting) 集" : "")")
+                                .font(.system(size: 10)).foregroundColor(.secondary)
+                        }
+                    }
+                    Spacer()
+                    Image(systemName: isCollapsed ? "chevron.down" : "chevron.up")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(.secondary)
                 }
+                .padding(.horizontal, 10).padding(.vertical, 10)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if !isCollapsed {
+                Divider().padding(.leading, 10)
+                ForEach(sorted, id: \.id) { it in
+                    episodeRow(it)
+                    Divider().padding(.leading, 56)
+                }
+                HStack(spacing: 14) {
+                    NavigationLink {
+                        DetailView(vodId: g.vodId, title: g.title)
+                    } label: {
+                        Label("查看影片", systemImage: "film")
+                            .font(.system(size: 12)).foregroundColor(.red)
+                    }
+                    .buttonStyle(.plain)
+                    if failed > 0 {
+                        Button {
+                            dm.retryFailed(vodId: g.vodId)
+                        } label: {
+                            Label("重试失败", systemImage: "arrow.clockwise")
+                                .font(.system(size: 12)).foregroundColor(.orange)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    Spacer()
+                    Button {
+                        dm.removeGroup(vodId: g.vodId)
+                    } label: {
+                        Label("删除本剧", systemImage: "trash")
+                            .font(.system(size: 12)).foregroundColor(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 10).padding(.vertical, 8)
             }
         }
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func episodeRow(_ it: DownloadItem) -> some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(it.epName.isEmpty ? "正片" : it.epName)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(.primary).lineLimit(1)
+                switch it.state {
+                case .waiting:
+                    Text("排队中，等待空闲带宽").font(.system(size: 11)).foregroundColor(.secondary)
+                case .downloading:
+                    ProgressView(value: it.progress)
+                        .progressViewStyle(.linear).tint(.red)
+                    Text(String(format: "下载中 %.0f%%", it.progress * 100))
+                        .font(.system(size: 11)).foregroundColor(.secondary)
+                case .done:
+                    Text("已完成 · 可离线播放").font(.system(size: 11)).foregroundColor(.green)
+                case .failed:
+                    Text("下载失败，点右侧重试").font(.system(size: 11)).foregroundColor(.red)
+                }
+            }
+            Spacer()
+            if it.state == .done, let u = it.localURL {
+                NavigationLink {
+                    LocalPlayerView(fileURL: u, title: "\(it.title) · \(it.epName)")
+                } label: {
+                    Image(systemName: "play.circle.fill").font(.system(size: 26)).foregroundColor(.red)
+                }
+                .buttonStyle(.plain)
+                Button { dm.remove(it) } label: {
+                    Image(systemName: "trash").font(.system(size: 14)).foregroundColor(.secondary)
+                        .frame(width: 28, height: 28)
+                }
+                .buttonStyle(.plain)
+            } else if it.state == .downloading || it.state == .waiting {
+                Button { dm.cancel(it) } label: {
+                    Image(systemName: "xmark.circle.fill").font(.system(size: 22)).foregroundColor(.secondary)
+                }
+                .buttonStyle(.plain)
+            } else {
+                Button { dm.retry(it) } label: {
+                    Image(systemName: "arrow.clockwise.circle.fill").font(.system(size: 22)).foregroundColor(.red)
+                }
+                .buttonStyle(.plain)
+                Button { dm.remove(it) } label: {
+                    Image(systemName: "trash").font(.system(size: 14)).foregroundColor(.secondary)
+                        .frame(width: 28, height: 28)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 8)
+    }
+
+    /// 集名自然排序：「第2集」排在「第10集」前
+    private func epSortKey(_ s: String) -> (Int, String) {
+        let nums = s.components(separatedBy: CharacterSet.decimalDigits.inverted).filter { !$0.isEmpty }
+        let n = Int(nums.first ?? "") ?? Int.max
+        return (n, s)
     }
 }
 

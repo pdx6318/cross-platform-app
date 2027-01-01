@@ -2,7 +2,7 @@ import Foundation
 
 // MARK: - KeyMp4 流媒体本地缓存
 // 解析接口下发 type=keymp4 的加密 mp4：下载整集 → CENC 逐样本解密 → 本地缓存播放
-// 缓存命中直接播；缓存目录 Caches/KeyMp4Cache，空间不足时由系统清理（isAuxiliary）
+// 缓存命中直接播；缓存目录 Caches/KeyMp4Cache，空间不足时由系统清理
 
 final class StreamCache {
 
@@ -46,9 +46,11 @@ final class StreamCache {
         if let t = inflight[name] { return try await t.value }
 
         let task = Task<URL, Error> {
-            let encFile = cacheDir().appendingPathComponent(name + ".enc")
+            let dir = self.cacheDir()
+            let encFile = dir.appendingPathComponent(name + ".enc")
             try? FileManager.default.removeItem(at: encFile)
             try? FileManager.default.removeItem(at: dest)
+            defer { try? FileManager.default.removeItem(at: encFile) }
 
             // 流式下载加密 mp4
             var req = URLRequest(url: url)
@@ -63,32 +65,46 @@ final class StreamCache {
             guard let fh = FileHandle(forWritingAtPath: encFile.path) else {
                 throw APIError(message: "缓存写入失败")
             }
-            defer { try? fh.close() }
             var written: Int64 = 0
             var pending = Data()
-            for try await b in bytes {
-                pending.append(b)
-                if pending.count >= 262144 {
+            do {
+                for try await b in bytes {
+                    pending.append(b)
+                    if pending.count >= 262144 {
+                        try fh.write(contentsOf: pending)
+                        written += Int64(pending.count)
+                        if total > 0 {
+                            onProgress(min(Double(written) / Double(total) * 0.5, 0.5))
+                        }
+                        pending.removeAll(keepingCapacity: true)
+                    }
+                }
+                if !pending.isEmpty {
                     try fh.write(contentsOf: pending)
                     written += Int64(pending.count)
-                    if total > 0 { onProgress(min(Double(written) / Double(total), 1.0)) }
-                    pending.removeAll(keepingCapacity: true)
                 }
+                try? fh.close()
+            } catch {
+                try? fh.close()
+                throw error
             }
-            if !pending.isEmpty {
-                try fh.write(contentsOf: pending)
-                written += Int64(pending.count)
-            }
-            if total > 0 { onProgress(1.0) }
+            guard written > 0 else { throw APIError(message: "片源下载为空") }
+            onProgress(0.5)
 
-            // CENC 解密重封装
+            // CENC 解密重封装（流式，内存占用与文件大小无关）
             let plain = try KeyMp4Decryptor.decryptIfNeeded(at: encFile, keyHex: keyHex, dest: dest,
-                                                            onProgress: onProgress)
-            try? FileManager.default.removeItem(at: encFile)
+                                                            onProgress: { p in
+                                                                onProgress(0.5 + p * 0.5)
+                                                            })
             return plain
         }
         inflight[name] = task
         defer { inflight[name] = nil }
-        return try await task.value
+        do {
+            return try await task.value
+        } catch {
+            try? FileManager.default.removeItem(at: dest)
+            throw error
+        }
     }
 }

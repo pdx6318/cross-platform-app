@@ -1,14 +1,21 @@
 import SwiftUI
 
 // 分类页：/types 分类树 + /list 筛选列表
+// - 青少年模式开启时隐藏敏感栏目（福利/传媒/吃瓜/午夜/滴滴，对齐安卓隐藏行为）
+// - 滚动到底自动加载下一页（无需手动点按钮）
 struct CategoryView: View {
+    // 敏感栏目 type_id：6 福利 7 传媒 8 吃瓜 9 午夜 13 滴滴
+    private let sensitiveIDs: Set<Int> = [6, 7, 8, 9, 13]
+
     @State private var types: [TypeItem] = []
     @State private var selType: TypeItem?
     @State private var items: [VodItem] = []
     @State private var page = 1
+    @State private var hasMore = true
     @State private var loading = false
     @State private var error: String?
-    @State private var playing: VodItem?
+
+    private var teenMode: Bool { UserDefaults.standard.bool(forKey: "teenMode") }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -17,7 +24,7 @@ struct CategoryView: View {
                 HStack(spacing: 6) {
                     ForEach(types) { t in
                         Button {
-                            selType = t; page = 1; items = []; loadList()
+                            selType = t; page = 1; hasMore = true; items = []; loadList()
                         } label: {
                             Text(t.typeName ?? "")
                                 .font(.system(size: 14, weight: selType?.id == t.id ? .bold : .regular))
@@ -49,29 +56,49 @@ struct CategoryView: View {
                     }
                     .padding(.horizontal)
 
-                    if !items.isEmpty {
-                        Button {
-                            page += 1; loadList()
-                        } label: {
-                            if loading { ProgressView() } else { Text("加载更多") }
-                        }
-                        .padding(.vertical, 14)
+                    // 触底哨兵：进入视口自动加载下一页
+                    if !items.isEmpty && hasMore {
+                        Color.clear.frame(height: 1)
+                            .onAppear { loadMoreIfNeeded() }
+                    }
+                    if !items.isEmpty && !hasMore {
+                        Text("没有更多了")
+                            .font(.system(size: 12)).foregroundColor(.secondary)
+                            .padding(.vertical, 14)
+                    }
+                    if loading && !items.isEmpty {
+                        ProgressView().padding(.vertical, 12)
                     }
                 }
             }
         }
         .navigationTitle("分类")
         .onAppear {
-            if types.isEmpty { loadTypes() }
+            // 每次进入都刷新（青少年开关可能刚改过）
+            loadTypes()
         }
     }
 
     private func loadTypes() {
         Task {
-            do { types = try await APIClient.shared.get([TypeItem].self, path: "types", query: [:])
-                 if let first = types.first { selType = first; loadList() } }
-            catch { self.error = error.localizedDescription }
+            do {
+                let all = try await APIClient.shared.get([TypeItem].self, path: "types", query: [:])
+                types = teenMode ? all.filter { !sensitiveIDs.contains($0.typeId) } : all
+                if let cur = selType, types.contains(where: { $0.id == cur.id }) {
+                    selType = cur
+                } else {
+                    selType = types.first
+                    page = 1; hasMore = true; items = []
+                }
+                if selType != nil && items.isEmpty { loadList() }
+            } catch { self.error = error.localizedDescription }
         }
+    }
+
+    private func loadMoreIfNeeded() {
+        guard !loading, hasMore, !items.isEmpty else { return }
+        page += 1
+        loadList()
     }
 
     private func loadList() {
@@ -82,8 +109,14 @@ struct CategoryView: View {
                 let data = try await APIClient.shared.rawGet(path: "list",
                     query: ["type_id": String(t.id), "page": String(page)])
                 let resp = try VodPayload.unwrap(data)
-                items = (page == 1) ? (resp.list ?? []) : items + (resp.list ?? [])
-            } catch { self.error = error.localizedDescription }
+                let list = resp.list ?? []
+                if page == 1 { items = list } else { items += list }
+                if let pc = resp.pageCount {
+                    hasMore = page < pc
+                } else {
+                    hasMore = !list.isEmpty
+                }
+            } catch { self.error = error.localizedDescription; hasMore = false }
             loading = false
         }
     }

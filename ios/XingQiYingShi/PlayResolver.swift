@@ -92,10 +92,12 @@ struct SrcEntry: Decodable {
     }
 }
 
-// 解析接口响应（AES 解密后）：{"code":"200","type":"m3u8","url":"...","headers":""}
+// 解析接口响应（AES 解密后）：{"code":"200","type":"keymp4","key":"...","url":"...","headers":""}
+// type=keymp4 时 url 为 CENC 加密 mp4，key 为 16 字节 hex 解密密钥（KeyMp4Decryptor 处理）
 struct ParseResp: Decodable {
     let code: String?
     let type: String?
+    let key: String?
     let url: String?
     let headers: String?
 }
@@ -235,6 +237,13 @@ enum Txt {
 
 // MARK: - 播放解析（对齐安卓 VideoParser 全流程）
 
+/// 解析结果：url 为可播地址；keymp4Key 非 nil 表示该地址是 CENC 加密 mp4（需 KeyMp4Decryptor 解密后播放）
+struct ResolvedMedia {
+    let url: URL
+    let headers: [String: String]
+    let keymp4Key: String?
+}
+
 enum PlayResolver {
 
     static func isDirect(_ url: String) -> Bool {
@@ -273,13 +282,13 @@ enum PlayResolver {
         return PlayConfig.shared.parsers[playerId]?.playerName ?? playerId
     }
 
-    /// 解析成可直接播放的 URL + 播放请求头；失败抛错
-    static func resolve(playerId: String, raw: String) async throws -> (URL, [String: String]) {
+    /// 解析成可直接播放的媒体 + 播放请求头；失败抛错
+    static func resolve(playerId: String, raw: String) async throws -> ResolvedMedia {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let decoded = trimmed.removingPercentEncoding ?? trimmed
         if isDirect(decoded) {
             guard let u = URL(string: decoded) else { throw APIError(message: "播放地址无效") }
-            return (u, [:])
+            return ResolvedMedia(url: u, headers: [:], keymp4Key: nil)
         }
         await PlayConfig.shared.loadIfNeeded()
 
@@ -316,7 +325,7 @@ enum PlayResolver {
     }
 
     /// 请求解析接口：模板 %s ← 整个 episodes url（对齐安卓 String.format(parser.url, url)）
-    private static func fetchParse(_ tpl: String, param: String? = nil, headers: [String: String], appendType: Bool) async throws -> (URL, [String: String]) {
+    private static func fetchParse(_ tpl: String, param: String? = nil, headers: [String: String], appendType: Bool) async throws -> ResolvedMedia {
         var raw = tpl
         if let param { raw = tpl.replacingOccurrences(of: "%s", with: param) }
         if appendType && !raw.lowercased().contains("type=") {
@@ -350,12 +359,13 @@ enum PlayResolver {
         if let r = parseResp(from: body), let urlStr = r.url, !urlStr.isEmpty {
             let playHeaders = parseHeaderString(r.headers ?? "")
             if let pu = URL(string: urlStr.trimmingCharacters(in: .whitespacesAndNewlines)) {
-                return (pu, playHeaders)
+                let isKeymp4 = (r.type ?? "").lowercased() == "keymp4"
+                return ResolvedMedia(url: pu, headers: playHeaders, keymp4Key: isKeymp4 ? r.key : nil)
             }
         }
         // 兜底：从解密后的文本里正则提取直链
         if let found = extractStreamURL(from: body) {
-            return (found, [:])
+            return ResolvedMedia(url: found, headers: [:], keymp4Key: nil)
         }
         throw APIError(message: "线路暂无片源，请换一条线路")
     }
@@ -393,7 +403,9 @@ enum PlayResolver {
               obj["url"] != nil || obj["data"] != nil else { return nil }
         let urlVal = (obj["url"] as? String) ?? ((obj["data"] as? [String: Any])?["url"] as? String)
         let hs = (obj["headers"] as? String) ?? ""
-        return ParseResp(code: obj["code"] as? String, type: obj["type"] as? String, url: urlVal, headers: hs)
+        let tp = (obj["type"] as? String) ?? ""
+        let ky = (obj["key"] as? String) ?? ""
+        return ParseResp(code: obj["code"] as? String, type: tp, key: ky, url: urlVal, headers: hs)
     }
 
     /// 复刻安卓 parseHeaderString：兼容 JSON / k=v,k=v / k=v&k=v / k=v;k=v

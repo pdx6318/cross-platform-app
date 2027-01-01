@@ -20,6 +20,38 @@ enum OrientationLock {
     }
 }
 
+// 全局播放器注册表：页面退出时强制暂停所有存活播放器
+// 根因：SwiftUI 对 UIViewControllerRepresentable 的 dismantle 在导航 pop 时不保证回调，
+// AVPlayer 会继续持有音频会话在后台出声；连续打开多部影片会叠加多个实例。
+// makeUIViewController 注册、dismantle 注销；DetailView/LocalPlayerView onDisappear 兜底 pauseAll。
+final class PlayerRegistry {
+    static let shared = PlayerRegistry()
+    private var players: [WeakPlayer] = []
+
+    private struct WeakPlayer {
+        weak var player: AVPlayer?
+    }
+
+    func register(_ player: AVPlayer) {
+        purge()
+        players.append(WeakPlayer(player: player))
+    }
+
+    func unregister(_ player: AVPlayer) {
+        players.removeAll { $0.player === player }
+    }
+
+    /// 暂停当前全部存活播放器（页面退出兜底）
+    func pauseAll() {
+        purge()
+        players.forEach { $0.player?.pause() }
+    }
+
+    private func purge() {
+        players.removeAll { $0.player == nil }
+    }
+}
+
 // 播放器：可嵌入（详情页顶部）也可全屏覆盖使用
 // - headers：解析接口下发的 Referer/UA 等防盗链请求头
 // - paused：由外部控制暂停/恢复（进全屏时暂停内嵌实例，退全屏恢复），只在布尔变化时干预，不干扰用户手动暂停
@@ -70,6 +102,7 @@ struct PlayerView: UIViewControllerRepresentable {
         vc.player = player
         vc.videoGravity = .resizeAspect
         vc.showsPlaybackControls = true
+        PlayerRegistry.shared.register(player)
         context.coordinator.lastPaused = paused
         if !paused { player.playImmediately(atRate: 1.0) }
         return vc
@@ -88,6 +121,7 @@ struct PlayerView: UIViewControllerRepresentable {
             NotificationCenter.default.removeObserver(ob)
         }
         vc.player?.pause()
+        if let p = vc.player { PlayerRegistry.shared.unregister(p) }
         vc.player = nil
     }
 }

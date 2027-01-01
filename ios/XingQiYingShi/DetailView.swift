@@ -122,14 +122,27 @@ struct DetailView: View {
                 Color.black
                 PlayerView(url: cp.url, headers: cp.headers, paused: showPlayer)
                     .id(cp.url.absoluteString)
-                Button {
-                    showPlayer = true
-                } label: {
-                    Image(systemName: "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(.white.opacity(0.9))
-                        .frame(width: 30, height: 30)
-                        .background(.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 6))
+                VStack(spacing: 8) {
+                    Button {
+                        showPlayer = true
+                    } label: {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(.white.opacity(0.9))
+                            .frame(width: 30, height: 30)
+                            .background(.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 6))
+                    }
+                    if let ep = currentEp {
+                        Button {
+                            download(ep)
+                        } label: {
+                            Image(systemName: "arrow.down.circle")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundColor(.white.opacity(0.9))
+                                .frame(width: 30, height: 30)
+                                .background(.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 6))
+                        }
+                    }
                 }
                 .padding(8)
             }
@@ -239,9 +252,43 @@ struct DetailView: View {
                 let (u, hs) = try await PlayResolver.resolve(playerId: pid, raw: raw)
                 currentEp = ep
                 currentPlay = (u, hs)
-                showPlayer = false
+                // 播放下载设置：点击播放直接进入全屏
+                showPlayer = UserDefaults.standard.bool(forKey: "autoFullscreen")
+                // 记录观看历史
+                HistoryStore.shared.record(vodId: vodId,
+                                           title: showTitle,
+                                           pic: detail?.vodPic,
+                                           lineName: lineName(sources[selSource]),
+                                           epName: Txt.clean(ep.name))
+                // 记住上次选择的线路
+                if UserDefaults.standard.object(forKey: "rememberLastLine") == nil
+                    || UserDefaults.standard.bool(forKey: "rememberLastLine") {
+                    UserDefaults.standard.set(pid, forKey: "lastLine_\(vodId)")
+                }
             } catch {
                 resolveError = Txt.clean((error as? APIError)?.message ?? "线路解析失败，请换一条线路")
+            }
+        }
+    }
+
+    /// 下载当前选集（解析成功后走直链下载；m3u8 暂不支持离线）
+    private func download(_ ep: Episode) {
+        guard !resolving, selSource < sources.count, let raw = ep.url else { return }
+        resolving = true
+        let pid = sources[selSource].playerId ?? ""
+        Task {
+            defer { resolving = false }
+            do {
+                let (u, _) = try await PlayResolver.resolve(playerId: pid, raw: raw)
+                if let reason = DownloadManager.shared.start(vodId: vodId, title: showTitle,
+                                                             epName: Txt.clean(ep.name).isEmpty ? "正片" : Txt.clean(ep.name),
+                                                             url: u) {
+                    resolveError = Txt.clean(reason)
+                } else {
+                    resolveError = "已开始下载，可在「我的-我的下载」查看进度"
+                }
+            } catch {
+                resolveError = Txt.clean((error as? APIError)?.message ?? "线路解析失败，无法下载")
             }
         }
     }
@@ -255,7 +302,13 @@ struct DetailView: View {
                 let filtered = await PlayResolver.filterSources(d.sources)
                 // 全部线路被过滤时回退展示原始线路（让用户仍可尝试）
                 sources = filtered.isEmpty ? (d.sources ?? []) : filtered
-                selSource = 0
+                // 恢复上次选择的线路
+                if let last = UserDefaults.standard.string(forKey: "lastLine_\(vodId)"),
+                   let idx = sources.firstIndex(where: { $0.playerId == last }) {
+                    selSource = idx
+                } else {
+                    selSource = 0
+                }
             } catch {
                 self.error = Txt.clean(error.localizedDescription)
             }

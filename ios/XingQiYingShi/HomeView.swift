@@ -17,6 +17,8 @@ struct HomeView: View {
     @State private var loading = false
     @State private var error: String?
     @State private var playing: VodItem?
+    /// 从「继续观看」悬浮卡进入时携带的续播集数与秒数
+    @State private var resumeHistory: HistoryItem?
     @State private var moreRow: HomeRow?
     @State private var showSearch = false
     @State private var showHistory = false
@@ -131,6 +133,7 @@ struct HomeView: View {
             ContinueWatchingCard(item: h,
                                  onClose: { history.remove(vodId: h.vodId) },
                                  onTap: {
+                                     resumeHistory = h
                                      playing = VodItem(vodId: h.vodId, vodName: h.title, vodPic: h.pic)
                                  })
                 .padding(.horizontal, 14)
@@ -140,8 +143,15 @@ struct HomeView: View {
 
     private var navLinkPlaying: some View {
         NavigationLink(
-            destination: Group { if let p = playing { DetailView(vodId: p.vodId, title: p.vodName ?? "") } },
-            isActive: Binding(get: { playing != nil }, set: { if !$0 { playing = nil } }),
+            destination: Group {
+                if let p = playing {
+                    DetailView(vodId: p.vodId, title: p.vodName ?? "",
+                               resumeEpName: resumeHistory?.epName,
+                               resumeSeconds: resumeHistory?.progressSeconds ?? 0)
+                }
+            },
+            isActive: Binding(get: { playing != nil },
+                              set: { if !$0 { playing = nil; resumeHistory = nil } }),
             label: { EmptyView() }
         )
         .hidden()
@@ -248,7 +258,7 @@ struct HomeView: View {
             // LazyVStack 在切页/返回时会剔除顶部已渲染行，造成顶部大片空白
             VStack(spacing: 18) {
                 ForEach(rows) { row in
-                    HomeRowView(row: row, onTap: { playing = $0 },
+                    HomeRowView(row: row, onTap: { resumeHistory = nil; playing = $0 },
                                 onMore: { moreRow = $0 })
                 }
             }
@@ -333,6 +343,14 @@ struct ContinueWatchingCard: View {
     let onClose: () -> Void
     let onTap: () -> Void
 
+    private var progressText: String {
+        let base = "看到：\(item.epName)"
+        guard item.progressSeconds > 1 else { return base }
+        let m = Int(item.progressSeconds) / 60
+        let s = Int(item.progressSeconds) % 60
+        return String(format: "%@ · %02d:%02d", base, m, s)
+    }
+
     var body: some View {
         HStack(spacing: 10) {
             PosterImage(urlString: item.pic, placeholderText: item.title)
@@ -344,7 +362,7 @@ struct ContinueWatchingCard: View {
                     .font(.system(size: 15, weight: .medium))
                     .foregroundColor(.primary)
                     .lineLimit(1)
-                Text("看到：\(item.epName)")
+                Text(progressText)
                     .font(.system(size: 12))
                     .foregroundColor(.secondary)
                     .lineLimit(1)

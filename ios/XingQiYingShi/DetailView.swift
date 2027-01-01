@@ -37,12 +37,20 @@ struct DetailView: View {
     @State private var resolveStatus: String?
     @State private var resolveError: String?
     @State private var expandIntro = false
+    /// 批量/选集下载
+    @State private var downloadPickMode = false
+    @State private var pickedEps: Set<String> = []
+    @State private var reverseBatch = false
+    @State private var batchProgress: String? = nil
+    @State private var typeHint: Int? = nil
 
     /// - listNext：从分类列表页进入时带上的「当前影片之后的列表」，用于「播完后播放下一部」
-    init(vodId: Int, title: String, listNext: [VodItem] = []) {
+    /// - typeId：栏目 id 提示（详情页 /detail 也带 type_id，这里作为兜底）
+    init(vodId: Int, title: String, listNext: [VodItem] = [], typeId: Int? = nil) {
         _vid = State(initialValue: vodId)
         _vtitle = State(initialValue: title)
         _vnext = State(initialValue: listNext)
+        _typeHint = State(initialValue: typeId)
     }
 
     private var showTitle: String {
@@ -129,7 +137,7 @@ struct DetailView: View {
             if resolving {
                 VStack(spacing: 8) {
                     ProgressView()
-                    if let s = resolveStatus {
+                    if let s = batchProgress ?? resolveStatus {
                         Text(s).font(.system(size: 12)).foregroundColor(.secondary)
                     }
                 }
@@ -270,20 +278,104 @@ struct DetailView: View {
                 .padding(.horizontal)
             }
 
-            // 选集网格（安卓版同款自适应网格）
+            // 选集网格（多集时提供「全部下载 / 选集下载」，对齐牛牛的批量下载体验）
             if selSource >= 0, selSource < sources.count, let eps = sources[selSource].episodes {
+                if eps.count > 1 {
+                    VStack(spacing: 8) {
+                        HStack(spacing: 8) {
+                            Button {
+                                downloadBatch(eps)
+                            } label: {
+                                Label("全部下载(\(eps.count)集)", systemImage: "arrow.down.to.line")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .padding(.horizontal, 10).padding(.vertical, 6)
+                                    .background(Color.red, in: RoundedRectangle(cornerRadius: 8))
+                                    .foregroundColor(.white)
+                            }
+                            .buttonStyle(.plain)
+                            Button {
+                                withAnimation {
+                                    downloadPickMode.toggle()
+                                    if !downloadPickMode { pickedEps.removeAll() }
+                                }
+                            } label: {
+                                Text(downloadPickMode ? "退出选集" : "选集下载")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .padding(.horizontal, 10).padding(.vertical, 6)
+                                    .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 8))
+                                    .foregroundColor(.primary)
+                            }
+                            .buttonStyle(.plain)
+                            if downloadPickMode {
+                                Button {
+                                    reverseBatch.toggle()
+                                } label: {
+                                    Text(reverseBatch ? "正序" : "倒序")
+                                        .font(.system(size: 12)).foregroundColor(.secondary)
+                                }
+                                .buttonStyle(.plain)
+                                Spacer()
+                                Button { pickedEps = Set(eps.map { $0.id }) } label: {
+                                    Text("全选").font(.system(size: 12)).foregroundColor(.red)
+                                }
+                                .buttonStyle(.plain)
+                                Button { pickedEps.removeAll() } label: {
+                                    Text("清空").font(.system(size: 12)).foregroundColor(.secondary)
+                                }
+                                .buttonStyle(.plain)
+                            } else {
+                                Spacer()
+                            }
+                        }
+                        if downloadPickMode {
+                            HStack {
+                                Text("已选 \(pickedEps.count) 集")
+                                    .font(.system(size: 12)).foregroundColor(.secondary)
+                                Spacer()
+                                Button {
+                                    downloadBatch(orderedPicked(from: eps))
+                                } label: {
+                                    Text("下载选中(\(pickedEps.count))")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .padding(.horizontal, 12).padding(.vertical, 6)
+                                        .background(pickedEps.isEmpty ? Color.gray : Color.red,
+                                                    in: RoundedRectangle(cornerRadius: 8))
+                                        .foregroundColor(.white)
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(pickedEps.isEmpty || resolving)
+                            }
+                        }
+                    }
+                    .padding(.horizontal)
+                }
+
                 let cols = [GridItem(.adaptive(minimum: 90), spacing: 8)]
                 LazyVGrid(columns: cols, spacing: 8) {
                     ForEach(eps) { ep in
+                        let picked = downloadPickMode && pickedEps.contains(ep.id)
                         Button {
-                            play(ep)
+                            if downloadPickMode {
+                                if picked { pickedEps.remove(ep.id) } else { pickedEps.insert(ep.id) }
+                            } else {
+                                play(ep)
+                            }
                         } label: {
-                            Text(Txt.clean(ep.name).isEmpty ? "播放" : Txt.clean(ep.name))
-                                .font(.system(size: 13))
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 8)
-                                .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 8))
-                                .foregroundColor(currentEp?.id == ep.id ? Color.red : .primary)
+                            HStack(spacing: 3) {
+                                if downloadPickMode {
+                                    Image(systemName: picked ? "checkmark.square.fill" : "square")
+                                        .font(.system(size: 12))
+                                        .foregroundColor(picked ? .white : .secondary)
+                                }
+                                Text(Txt.clean(ep.name).isEmpty ? "播放" : Txt.clean(ep.name))
+                                    .font(.system(size: 13))
+                                    .lineLimit(1)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8)
+                            .background(picked ? Color.red : Color(.secondarySystemBackground),
+                                        in: RoundedRectangle(cornerRadius: 8))
+                            .foregroundColor(picked ? .white : (currentEp?.id == ep.id ? Color.red : .primary))
                         }
                         .buttonStyle(.plain)
                     }
@@ -470,6 +562,8 @@ struct DetailView: View {
         resolving = true
         resolveStatus = nil
         let startIdx = selSource
+        let tid = detail?.typeId ?? typeHint
+        let pic = detail?.vodPic
         Task { @MainActor in
             defer { resolving = false }
             do {
@@ -479,7 +573,8 @@ struct DetailView: View {
                 if let reason = DownloadManager.shared.start(vodId: vid, title: showTitle,
                                                              epName: Txt.clean(ep.name).isEmpty ? "正片" : Txt.clean(ep.name),
                                                              url: media.url, headers: media.headers,
-                                                             cryptKey: media.keymp4Key) {
+                                                             cryptKey: media.keymp4Key,
+                                                             typeId: tid, pic: pic) {
                     resolveError = Txt.clean(reason)
                 } else {
                     resolveError = "已开始下载，可在「我的-我的下载」查看进度"
@@ -488,6 +583,62 @@ struct DetailView: View {
                 resolveError = Txt.clean((error as? APIError)?.message ?? "线路解析失败，无法下载")
             }
         }
+    }
+
+    /// 批量下载（全部下载 / 选集下载）：串行解析加入队列，最多 3 个并发下载
+    private func downloadBatch(_ eps: [Episode]) {
+        guard !resolving, !sources.isEmpty, !eps.isEmpty else { return }
+        if UserDefaults.standard.bool(forKey: "wifiOnlyDownload") && NetCheck.isExpensive() {
+            resolveError = "当前为蜂窝网络，已开启「仅允许 Wi-Fi 下载」（可在 设置-播放下载 关闭）"
+            return
+        }
+        let ordered = reverseBatch ? Array(eps.reversed()) : eps
+        let startIdx = selSource
+        let tid = detail?.typeId ?? typeHint
+        let pic = detail?.vodPic
+        resolving = true
+        batchProgress = "正在准备批量下载…"
+        Task { @MainActor in
+            defer {
+                resolving = false
+                batchProgress = nil
+                downloadPickMode = false
+                pickedEps.removeAll()
+            }
+            var ok = 0
+            var consecutiveFail = 0
+            let started = Date()
+            for (i, ep) in ordered.enumerated() {
+                guard ep.url != nil else { continue }
+                if Date().timeIntervalSince(started) > 240 { break }
+                batchProgress = "正在添加第 \(i + 1)/\(ordered.count) 集…"
+                do {
+                    let (media, _) = try await resolveBest(ep: ep, startIdx: startIdx, decrypt: false)
+                    let epName = Txt.clean(ep.name).isEmpty ? "正片" : Txt.clean(ep.name)
+                    if let reason = DownloadManager.shared.start(
+                        vodId: vid, title: showTitle, epName: epName,
+                        url: media.url, headers: media.headers, cryptKey: media.keymp4Key,
+                        typeId: tid, pic: pic) {
+                        resolveError = Txt.clean(reason)
+                        break
+                    }
+                    ok += 1
+                    consecutiveFail = 0
+                } catch {
+                    consecutiveFail += 1
+                    // 连续 3 集解析不出片源，基本可判定当前线路这批集无源，及时停手
+                    if consecutiveFail >= 3 { break }
+                }
+            }
+            resolveError = ok > 0
+                ? "已添加 \(ok)/\(ordered.count) 集到下载队列，可在「我的-我的下载」查看"
+                : "选集解析失败，请换一条线路重试"
+        }
+    }
+
+    private func orderedPicked(from eps: [Episode]) -> [Episode] {
+        let chosen = eps.filter { pickedEps.contains($0.id) }
+        return reverseBatch ? Array(chosen.reversed()) : chosen
     }
 
     private func load() {

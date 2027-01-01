@@ -63,7 +63,7 @@ struct PlayerView: UIViewControllerRepresentable {
         // 播完回调
         if let cb = onEnded {
             context.coordinator.endObserver = NotificationCenter.default.addObserver(
-                forName: AVPlayerItemDidPlayToEndTime.self, object: item, queue: .main
+                forName: AVPlayerItem.didPlayToEndTime, object: item, queue: .main
             ) { _ in cb() }
         }
         vc.player = player

@@ -60,10 +60,11 @@ struct PlayerView: UIViewControllerRepresentable {
                 }
             }
         }
-        // 播完回调
+        // 播完回调（系统通知名字符串与 AVPlayerItemDidPlayToEndTime 常量一致）
         if let cb = onEnded {
+            let endName = NSNotification.Name("AVPlayerItemDidPlayToEndTime")
             context.coordinator.endObserver = NotificationCenter.default.addObserver(
-                forName: AVPlayerItem.didPlayToEndTime, object: item, queue: .main
+                forName: endName, object: item, queue: .main
             ) { _ in cb() }
         }
         vc.player = player

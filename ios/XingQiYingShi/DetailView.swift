@@ -24,6 +24,12 @@ struct DetailView: View {
         return n.isEmpty ? Txt.clean(title) : n
     }
 
+    /// 全屏播放器顶栏标题：影片名 · 当前集
+    private var fullTitle: String {
+        let ep = Txt.clean(currentEp?.name ?? "")
+        return ep.isEmpty ? showTitle : "\(showTitle) · \(ep)"
+    }
+
     var body: some View {
         Group {
             if let d = detail {
@@ -90,10 +96,13 @@ struct DetailView: View {
             }
         }
         // 点击内嵌播放器右上角按钮进入全屏沉浸播放
+        // 全屏中看完一集自动衔接下一集：不退出全屏，只换播放源；换集解析期间全屏上显示进度提示
         .fullScreenCover(isPresented: $showPlayer) {
             if let cp = currentPlay {
-                FullScreenPlayer(title: showTitle, url: cp.url, headers: cp.headers,
+                FullScreenPlayer(title: fullTitle, url: cp.url, headers: cp.headers,
+                                 hint: resolving ? (resolveStatus ?? "正在加载下一集…") : nil,
                                  onEnded: { playNext() })
+                    .id(cp.url.absoluteString)
             }
         }
         .overlay {
@@ -148,7 +157,7 @@ struct DetailView: View {
         if let cp = currentPlay {
             ZStack(alignment: .topTrailing) {
                 Color.black
-                PlayerView(url: cp.url, headers: cp.headers, paused: showPlayer)
+                PlayerView(url: cp.url, headers: cp.headers, paused: showPlayer, onEnded: { playNext() })
                     .id(cp.url.absoluteString)
                 VStack(spacing: 8) {
                     Button {
@@ -278,7 +287,7 @@ struct DetailView: View {
             return
         }
         resolving = true
-        resolveStatus = nil
+        resolveStatus = "正在解析线路…"
         let startIdx = selSource
         Task { @MainActor in
             defer { resolving = false }
@@ -286,8 +295,8 @@ struct DetailView: View {
                 let (media, okIdx) = try await resolveBest(ep: ep, startIdx: startIdx, decrypt: true)
                 currentEp = ep
                 currentPlay = media
-                showPlayer = false
                 selSource = okIdx
+                // 注意：不强制关全屏——全屏看到结尾自动衔接下一集时保持全屏，只换播放源
                 // 记录观看历史
                 HistoryStore.shared.record(vodId: vodId,
                                            title: showTitle,
@@ -301,6 +310,7 @@ struct DetailView: View {
                 }
             } catch {
                 resolveError = Txt.clean((error as? APIError)?.message ?? "线路解析失败，请换一条线路")
+                if showPlayer { showPlayer = false }
             }
         }
     }
@@ -356,10 +366,9 @@ struct DetailView: View {
         throw lastError
     }
 
-    /// 播完自动播放下一集（「播完后播放下一部」开关控制）
+    /// 播完自动无缝衔接下一集（当前线路顺序下一集；已是最后一集则停住）
     private func playNext() {
-        guard UserDefaults.standard.bool(forKey: "autoNextFilm"),
-              selSource < sources.count,
+        guard selSource >= 0, selSource < sources.count,
               let eps = sources[selSource].episodes,
               let cur = currentEp,
               let idx = eps.firstIndex(where: { $0.id == cur.id }),

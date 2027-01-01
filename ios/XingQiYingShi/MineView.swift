@@ -1,12 +1,13 @@
 import SwiftUI
 
-// 我的页：青少年模式开关（开启直接生效；关闭需输入密码，默认 123456，可修改）
+// 我的页：青少年模式开关（开启直接生效；关闭需输入密码，默认 123456；修改密码需先验证旧密码）
 struct MineView: View {
     @AppStorage("teenMode") private var teenMode = false
     @AppStorage("teenPass") private var teenPass = "123456"
     @State private var askPass = false
     @State private var passInput = ""
     @State private var askChangePass = false
+    @State private var oldPass = ""
     @State private var newPass = ""
     @State private var errorMsg: String?
 
@@ -18,7 +19,7 @@ struct MineView: View {
                     Text("已开启：敏感栏目已隐藏，关闭需密码")
                         .font(.system(size: 12)).foregroundColor(.secondary)
                 }
-                Button("修改关闭密码") { newPass = ""; askChangePass = true }
+                Button("修改关闭密码") { oldPass = ""; newPass = ""; askChangePass = true }
                     .font(.system(size: 14))
             } header: {
                 Text("通用")
@@ -45,20 +46,28 @@ struct MineView: View {
         } message: {
             Text("请输入密码以关闭青少年模式")
         }
-        // 修改密码
-        .alert("设置新的关闭密码", isPresented: $askChangePass) {
+        // 修改密码：先验证旧密码
+        .alert("修改关闭密码", isPresented: $askChangePass) {
+            SecureField("旧密码", text: $oldPass)
             TextField("新密码（4-12位）", text: $newPass)
                 .keyboardType(.numberPad)
             Button("保存") {
-                let t = newPass.trimmingCharacters(in: .whitespaces)
-                if t.count >= 4 && t.count <= 12 {
-                    teenPass = t
+                let op = oldPass.trimmingCharacters(in: .whitespaces)
+                guard op == teenPass else {
+                    errorMsg = "旧密码错误"
+                    return
+                }
+                let np = newPass.trimmingCharacters(in: .whitespaces)
+                if np.count >= 4 && np.count <= 12 {
+                    teenPass = np
                     errorMsg = "密码已更新"
                 } else {
-                    errorMsg = "密码需为 4-12 位字符"
+                    errorMsg = "新密码需为 4-12 位字符"
                 }
             }
             Button("取消", role: .cancel) {}
+        } message: {
+            Text("请先输入当前密码验证通过后设置新密码")
         }
         // 结果提示
         .alert(errorMsg ?? "", isPresented: Binding(

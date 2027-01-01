@@ -230,7 +230,7 @@ final class DownloadManager: ObservableObject {
         try? FileManager.default.removeItem(at: dest)
         let asset = AVURLAsset(url: url, options: [:])
         guard let task = hlsSession.assetDownloadTask(
-            with: asset,
+            urlAsset: asset,
             destination: dest,
             options: [AVAssetDownloadTaskMinimumRequiredMediaBitrateKey: 800_000]) else {
             DispatchQueue.main.async { self.fail(id) }

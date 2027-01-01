@@ -73,6 +73,15 @@ final class HistoryStore: ObservableObject {
         persist()
     }
 
+    /// 续播进入时补回原进度，避免 record 置顶历史把进度清零
+    func restoreProgress(vodId: Int, epName: String, seconds: Double) {
+        guard seconds > 1 else { return }
+        guard let idx = items.firstIndex(where: { $0.vodId == vodId }) else { return }
+        items[idx].epName = Txt.clean(epName)
+        items[idx].progressSeconds = seconds
+        persist()
+    }
+
     /// 更新当前集的播放秒数（无痕模式不记录；只有同一集才覆盖）
     func updateProgress(vodId: Int, epName: String, seconds: Double, duration: Double) {
         if UserDefaults.standard.bool(forKey: "incognito") { return }

@@ -53,6 +53,7 @@ struct CategoryView: View {
             .padding(.vertical, 8)
 
             VodGridList(items: items, hasMore: hasMore, loading: loading,
+                        typeId: selTypeId,
                         error: items.isEmpty ? error : nil,
                         onRetry: { page = 1; hasMore = true; items = []; loadList() },
                         onLoadMore: { loadMoreIfNeeded() })
@@ -120,6 +121,7 @@ struct VodGridList: View {
     let items: [VodItem]
     let hasMore: Bool
     let loading: Bool
+    var typeId: Int? = nil
     var error: String? = nil
     var onRetry: (() -> Void)? = nil
     var onLoadMore: () -> Void
@@ -144,7 +146,8 @@ struct VodGridList: View {
                             let it = items[idx]
                             NavigationLink {
                                 DetailView(vodId: it.vodId, title: it.vodName ?? "",
-                                           listNext: idx + 1 < items.count ? Array(items[(idx + 1)...]) : [])
+                                           listNext: idx + 1 < items.count ? Array(items[(idx + 1)...]) : [],
+                                           typeId: typeId)
                             } label: {
                                 VodCard(item: it, width: 105)
                             }

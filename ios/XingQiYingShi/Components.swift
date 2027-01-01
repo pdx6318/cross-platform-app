@@ -11,6 +11,7 @@ final class PosterImageCache {
 
     func get(_ url: URL) -> UIImage? { cache.object(forKey: url as NSURL) }
     func set(_ url: URL, _ img: UIImage) { cache.setObject(img, forKey: url as NSURL) }
+    func clear() { cache.removeAllObjects() }
 }
 
 struct PosterImage: View {

@@ -40,7 +40,9 @@ struct MineView: View {
                             HStack(spacing: 10) {
                                 ForEach(history.items.prefix(10)) { h in
                                     NavigationLink {
-                                        DetailView(vodId: h.vodId, title: h.title)
+                                        DetailView(vodId: h.vodId, title: h.title,
+                                                   resumeEpName: h.epName,
+                                                   resumeSeconds: h.progressSeconds)
                                     } label: {
                                         VStack(alignment: .leading, spacing: 4) {
                                             PosterImage(urlString: h.pic, placeholderText: h.title)

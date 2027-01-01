@@ -2,7 +2,7 @@ name: Refresh Live Sources
 
 on:
   schedule:
-    - cron: "0 */4 * * *"
+    - cron: "0 */2 * * *"
   workflow_dispatch:
 
 permissions:
@@ -31,6 +31,11 @@ jobs:
           if git diff --cached --quiet; then
             echo "no changes"
           else
-            git commit -m "refresh live sources [skip ci]"
+            git commit -m "refresh live sources"
             git push
           fi
+
+      - name: Purge jsDelivr CDN cache
+        run: |
+          curl -s "https://purge.jsdelivr.net/gh/pdx6318/cross-platform-app@main/live.txt" || true
+          curl -s "https://purge.jsdelivr.net/gh/pdx6318/cross-platform-app@main/live.m3u" || true

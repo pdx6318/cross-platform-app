@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 
 // MARK: - 海报加载器（自定义 URLSession：多 UA 回退、http→https 升级、Referer、自动重试、内存缓存）
+// 服务端图源可能整批死链（安卓同样加载不出）→ 失败时降级为首字占位卡
 
 final class PosterImageCache {
     static let shared = PosterImageCache()
@@ -14,6 +15,7 @@ final class PosterImageCache {
 
 struct PosterImage: View {
     let urlString: String?
+    var placeholderText: String? = nil
     @State private var image: UIImage?
     @State private var failed = false
     @State private var attempt = 0
@@ -21,18 +23,28 @@ struct PosterImage: View {
 
     var body: some View {
         ZStack {
-            Rectangle().fill(Color(.tertiarySystemFill))
+            Rectangle().fill(fallbackColor)
             if let img = image {
                 Image(uiImage: img)
                     .resizable()
                     .scaledToFill()
             } else if failed {
-                Image(systemName: "photo")
-                    .font(.system(size: 22))
-                    .foregroundColor(.secondary)
+                if let ch = (placeholderText ?? "").trimmingCharacters(in: .whitespacesAndNewlines).first {
+                    Text(String(ch))
+                        .font(.system(size: 30, weight: .bold))
+                        .foregroundColor(.white.opacity(0.85))
+                } else {
+                    Image(systemName: "photo")
+                        .font(.system(size: 22))
+                        .foregroundColor(.white.opacity(0.6))
+                }
+                // 点击重试
+                Color.clear
+                    .contentShape(Rectangle())
                     .onTapGesture { failed = false; attempt += 1 }
             }
         }
+        .clipped()
         .accessibilityHidden(true)
         .onAppear { startLoad() }
         .onDisappear {
@@ -40,6 +52,12 @@ struct PosterImage: View {
             loadTask = nil
         }
         .onChange(of: attempt) { _ in startLoad() }
+    }
+
+    // 按名称首字生成稳定的暗色占位底色
+    private var fallbackColor: Color {
+        let seed = placeholderText?.unicodeScalars.first?.value ?? 7
+        return Color(hue: Double(seed % 360) / 360.0, saturation: 0.55, brightness: 0.32)
     }
 
     private func startLoad() {
@@ -126,7 +144,7 @@ struct VodCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            PosterImage(urlString: item.vodPic)
+            PosterImage(urlString: item.vodPic, placeholderText: item.vodName)
                 .frame(width: width, height: width * 1.4)
                 .clipShape(RoundedRectangle(cornerRadius: 8))
                 .overlay(alignment: .bottomTrailing) {
@@ -151,21 +169,35 @@ struct VodCard: View {
     }
 }
 
-// MARK: - 首页一行推荐
+// MARK: - 首页一行推荐（行标题右侧「更多」进入栏目列表页）
 
 struct HomeRowView: View {
     let row: HomeRow
     let onTap: (VodItem) -> Void
+    var onMore: ((HomeRow) -> Void)? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
+            HStack(spacing: 6) {
                 Text(Txt.clean(row.title))
                     .font(.system(size: 17, weight: .bold))
                     .foregroundColor(.primary)
                 Spacer()
                 if let sub = row.subTitle, !sub.isEmpty {
                     Text(Txt.clean(sub)).font(.system(size: 12)).foregroundColor(.secondary)
+                }
+                if let tid = row.typeId, tid > 0, let onMore {
+                    Button {
+                        onMore(row)
+                    } label: {
+                        HStack(spacing: 2) {
+                            Text("更多")
+                            Image(systemName: "chevron.right").font(.system(size: 10))
+                        }
+                        .font(.system(size: 12))
+                        .foregroundColor(.secondary)
+                    }
+                    .buttonStyle(.plain)
                 }
             }
             .padding(.horizontal)

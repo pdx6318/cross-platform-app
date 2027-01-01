@@ -6,9 +6,19 @@ import SwiftUI
 // 竖图：排名角标列表卡（封面+标题+年份/地区/类型 chips+简介+演员）
 // 横图：两列横向封面网格
 struct RankView: View {
-    private let tabs: [(name: String, typeId: Int)] = [
+    // 基础榜单（全员可见）
+    private let baseTabs: [(name: String, typeId: Int)] = [
         ("电影榜", 1), ("剧集榜", 2), ("综艺榜", 3), ("动漫榜", 4), ("短剧榜", 5),
     ]
+    // 敏感榜单（青少年模式开启时隐藏，关闭后出现，对齐安卓榜单页）
+    private let sensitiveTabs: [(name: String, typeId: Int)] = [
+        ("热舞榜", 6), ("传媒榜", 7), ("吃瓜榜", 8), ("福利榜", 9), ("午夜榜", 10),
+    ]
+    @AppStorage("teenMode") private var teenMode = false
+
+    private var tabs: [(name: String, typeId: Int)] {
+        teenMode ? baseTabs : baseTabs + sensitiveTabs
+    }
 
     @State private var selTab = 0
     @State private var vertical = true          // 竖图 / 横图
@@ -22,7 +32,7 @@ struct RankView: View {
             // 榜单 tab 横滑
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 20) {
-                    ForEach(Array(tabs.enumerated()), id: \.offset) { idx, tab in
+                    ForEach(Array(tabs.enumerated()), id: \.element.name) { idx, tab in
                         Button {
                             selTab = idx
                             load()
@@ -90,6 +100,11 @@ struct RankView: View {
             .hidden()
         )
         .onAppear { load() }
+        // 青少年模式开关切换时：tab 集变化，越界回退到第一个并刷新当前榜
+        .onChange(of: teenMode) { _ in
+            if selTab >= tabs.count { selTab = 0 }
+            load()
+        }
     }
 
     private var selTypeId: Int { tabs[selTab].typeId }

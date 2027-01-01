@@ -164,6 +164,7 @@ enum KeyMp4Decryptor {
         let ivBytes: [UInt8] = Array(iv.prefix(16))
         let inBytes: [UInt8] = Array(data)
         var outBytes = [UInt8](repeating: 0, count: inBytes.count)
+        let outCount = outBytes.count
         var outLen = 0
         let status: CCCryptorStatus = outBytes.withUnsafeMutableBytes { ob in
             inBytes.withUnsafeBytes { ibp in
@@ -178,7 +179,7 @@ enum KeyMp4Decryptor {
                         defer { CCCryptorRelease(cryptor) }
                         guard let c = cryptor else { return CCCryptorStatus(kCCParamError) }
                         let ur = CCCryptorUpdate(c, ibp.baseAddress, inBytes.count,
-                                                 ob.baseAddress, outBytes.count, &outLen)
+                                                 ob.baseAddress, outCount, &outLen)
                         return CCCryptorStatus(ur)
                     }
                 }

@@ -45,6 +45,21 @@ final class HistoryStore: ObservableObject {
         persist()
     }
 
+    /// 首页悬浮卡按 vodId 移除一条历史
+    func remove(vodId: Int) {
+        items.removeAll { $0.vodId == vodId }
+        persist()
+    }
+
+    /// 从其它页面回到首页时刷新（其它 Tab 看的视频也能出现在继续观看卡）
+    func reloadIfNeeded() {
+        if let data = UserDefaults.standard.data(forKey: key),
+           let saved = try? JSONDecoder().decode([HistoryItem].self, from: data),
+           saved.count != items.count || (saved.first?.vodId != items.first?.vodId) {
+            items = saved
+        }
+    }
+
     func remove(at offsets: IndexSet) {
         items.remove(atOffsets: offsets)
         persist()

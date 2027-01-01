@@ -1,37 +1,44 @@
 import SwiftUI
 
 // 分类页：/types 分类树 + /list 筛选列表
-// - 青少年模式开启时隐藏敏感栏目（福利/传媒/吃瓜/午夜/滴滴，对齐安卓隐藏行为）
-// - 滚动到底自动加载下一页（无需手动点按钮）
+// - 青少年模式开启时隐藏敏感栏目（对齐安卓客户端隐藏行为）
+// - 滑到列表末尾自动加载下一页
 struct CategoryView: View {
-    // 敏感栏目 type_id：6 福利 7 传媒 8 吃瓜 9 午夜 13 滴滴
-    private let sensitiveIDs: Set<Int> = [6, 7, 8, 9, 13]
+    // 敏感栏目 type_id：6 福利 7 传媒 8 吃瓜 9 午夜 10 热舞 12 AI短剧 13 滴滴
+    private let sensitiveIDs: Set<Int> = [6, 7, 8, 9, 10, 12, 13]
 
+    @AppStorage("teenMode") private var teenMode = false
     @State private var types: [TypeItem] = []
-    @State private var selType: TypeItem?
+    @State private var selTypeId: Int?
     @State private var items: [VodItem] = []
     @State private var page = 1
     @State private var hasMore = true
     @State private var loading = false
     @State private var error: String?
 
-    private var teenMode: Bool { UserDefaults.standard.bool(forKey: "teenMode") }
+    private var visibleTypes: [TypeItem] {
+        teenMode ? types.filter { !sensitiveIDs.contains($0.typeId) } : types
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             // 分类条
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
-                    ForEach(types) { t in
+                    ForEach(visibleTypes) { t in
                         Button {
-                            selType = t; page = 1; hasMore = true; items = []; loadList()
+                            if selTypeId != t.typeId {
+                                selTypeId = t.typeId
+                                page = 1; hasMore = true; items = []
+                                loadList()
+                            }
                         } label: {
                             Text(t.typeName ?? "")
-                                .font(.system(size: 14, weight: selType?.id == t.id ? .bold : .regular))
+                                .font(.system(size: 14, weight: selTypeId == t.typeId ? .bold : .regular))
                                 .padding(.horizontal, 12).padding(.vertical, 6)
-                                .background(selType?.id == t.id ? Color.red : Color(.secondarySystemBackground),
+                                .background(selTypeId == t.typeId ? Color.red : Color(.secondarySystemBackground),
                                             in: RoundedRectangle(cornerRadius: 14))
-                                .foregroundColor(selType?.id == t.id ? .white : .primary)
+                                .foregroundColor(selTypeId == t.typeId ? .white : .primary)
                         }
                         .buttonStyle(.plain)
                     }
@@ -40,57 +47,33 @@ struct CategoryView: View {
             }
             .padding(.vertical, 8)
 
-            if loading && items.isEmpty { ProgressView().frame(maxHeight: .infinity) }
-            else if let e = error, items.isEmpty {
-                Text(e).foregroundColor(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                ScrollView {
-                    let cols = [GridItem(.adaptive(minimum: 105), spacing: 10)]
-                    LazyVGrid(columns: cols, spacing: 12) {
-                        ForEach(items) { it in
-                            NavigationLink { DetailView(vodId: it.vodId, title: it.vodName ?? "") } label: {
-                                VodCard(item: it, width: 105)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.horizontal)
-
-                    // 触底哨兵：进入视口自动加载下一页
-                    if !items.isEmpty && hasMore {
-                        Color.clear.frame(height: 1)
-                            .onAppear { loadMoreIfNeeded() }
-                    }
-                    if !items.isEmpty && !hasMore {
-                        Text("没有更多了")
-                            .font(.system(size: 12)).foregroundColor(.secondary)
-                            .padding(.vertical, 14)
-                    }
-                    if loading && !items.isEmpty {
-                        ProgressView().padding(.vertical, 12)
-                    }
-                }
-            }
+            VodGridList(items: items, hasMore: hasMore, loading: loading,
+                        error: items.isEmpty ? error : nil,
+                        onRetry: { page = 1; hasMore = true; items = []; loadList() })
         }
         .navigationTitle("分类")
         .onAppear {
-            // 每次进入都刷新（青少年开关可能刚改过）
-            loadTypes()
+            if types.isEmpty { loadTypes() }
+        }
+        // 青少年开关变化时立即重算（@AppStorage 驱动，无需依赖页面重入）
+        .onChange(of: teenMode) { _ in
+            if let cur = selTypeId, !visibleTypes.contains(where: { $0.typeId == cur }) {
+                selTypeId = visibleTypes.first?.typeId
+                page = 1; hasMore = true; items = []
+                loadList()
+            }
         }
     }
 
     private func loadTypes() {
         Task {
             do {
-                let all = try await APIClient.shared.get([TypeItem].self, path: "types", query: [:])
-                types = teenMode ? all.filter { !sensitiveIDs.contains($0.typeId) } : all
-                if let cur = selType, types.contains(where: { $0.id == cur.id }) {
-                    selType = cur
-                } else {
-                    selType = types.first
-                    page = 1; hasMore = true; items = []
+                types = try await APIClient.shared.get([TypeItem].self, path: "types", query: [:])
+                if selTypeId == nil || !visibleTypes.contains(where: { $0.typeId == selTypeId }) {
+                    selTypeId = visibleTypes.first?.typeId
                 }
-                if selType != nil && items.isEmpty { loadList() }
+                page = 1; hasMore = true; items = []
+                loadList()
             } catch { self.error = error.localizedDescription }
         }
     }
@@ -102,12 +85,12 @@ struct CategoryView: View {
     }
 
     private func loadList() {
-        guard let t = selType else { return }
+        guard let tid = selTypeId else { return }
         loading = true; error = nil
         Task {
             do {
                 let data = try await APIClient.shared.rawGet(path: "list",
-                    query: ["type_id": String(t.id), "page": String(page)])
+                    query: ["type_id": String(tid), "page": String(page)])
                 let resp = try VodPayload.unwrap(data)
                 let list = resp.list ?? []
                 if page == 1 { items = list } else { items += list }
@@ -116,7 +99,115 @@ struct CategoryView: View {
                 } else {
                     hasMore = !list.isEmpty
                 }
-            } catch { self.error = error.localizedDescription; hasMore = false }
+            } catch {
+                self.error = error.localizedDescription
+                if page > 1 { page -= 1 }  // 翻页失败回退页码，可再次触发
+            }
+            loading = false
+        }
+    }
+}
+
+// MARK: - 通用影片网格（分类页与首页「更多」列表页共用；滑到倒数第 4 项自动加载下一页）
+
+struct VodGridList: View {
+    let items: [VodItem]
+    let hasMore: Bool
+    let loading: Bool
+    var error: String? = nil
+    var onRetry: (() -> Void)? = nil
+    var onLoadMore: () -> Void
+
+    var body: some View {
+        Group {
+            if items.isEmpty, loading {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if items.isEmpty, let e = error {
+                VStack(spacing: 12) {
+                    Text(e).foregroundColor(.secondary)
+                    if let r = onRetry {
+                        Button("重试") { r() }.buttonStyle(.borderedProminent)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    let cols = [GridItem(.adaptive(minimum: 105), spacing: 10)]
+                    LazyVGrid(columns: cols, spacing: 12) {
+                        ForEach(items.indices, id: \.self) { idx in
+                            let it = items[idx]
+                            NavigationLink { DetailView(vodId: it.vodId, title: it.vodName ?? "") } label: {
+                                VodCard(item: it, width: 105)
+                            }
+                            .buttonStyle(.plain)
+                            .onAppear {
+                                // 滑到倒数第 4 项触发加载下一页
+                                if idx >= items.count - 4 { onLoadMore() }
+                            }
+                        }
+                    }
+                    .padding(.horizontal)
+
+                    if loading && !items.isEmpty {
+                        ProgressView().padding(.vertical, 12)
+                    }
+                    if !items.isEmpty && !hasMore {
+                        Text("没有更多了")
+                            .font(.system(size: 12)).foregroundColor(.secondary)
+                            .padding(.vertical, 14)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// MARK: - 栏目列表页（首页行「更多」进入，/list 分页 + 触底自动加载，无限下滑）
+
+struct ListPage: View {
+    let typeId: Int
+    let title: String
+
+    @State private var items: [VodItem] = []
+    @State private var page = 1
+    @State private var hasMore = true
+    @State private var loading = false
+    @State private var error: String?
+
+    var body: some View {
+        VodGridList(items: items, hasMore: hasMore, loading: loading,
+                    error: items.isEmpty ? error : nil,
+                    onRetry: { page = 1; hasMore = true; items = []; loadList() },
+                    onLoadMore: { loadMoreIfNeeded() })
+            .navigationTitle(Txt.clean(title))
+            .navigationBarTitleDisplayMode(.inline)
+            .onAppear { if items.isEmpty { loadList() } }
+    }
+
+    private func loadMoreIfNeeded() {
+        guard !loading, hasMore, !items.isEmpty else { return }
+        page += 1
+        loadList()
+    }
+
+    private func loadList() {
+        loading = true; error = nil
+        Task {
+            do {
+                let data = try await APIClient.shared.rawGet(path: "list",
+                    query: ["type_id": String(typeId), "page": String(page)])
+                let resp = try VodPayload.unwrap(data)
+                let list = resp.list ?? []
+                if page == 1 { items = list } else { items += list }
+                if let pc = resp.pageCount {
+                    hasMore = page < pc
+                } else {
+                    hasMore = !list.isEmpty
+                }
+            } catch {
+                self.error = error.localizedDescription
+                if page > 1 { page -= 1 }
+            }
             loading = false
         }
     }

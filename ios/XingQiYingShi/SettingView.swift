@@ -9,8 +9,6 @@ struct SettingView: View {
     @AppStorage("teenMode") private var teenMode = false
     @AppStorage("launchPass") private var launchPass = ""
     @AppStorage("wifiOnlyDownload") private var wifiOnlyDownload = true
-    @AppStorage("rememberLastLine") private var rememberLastLine = true
-    @AppStorage("autoFullscreen") private var autoFullscreen = false
 
     var body: some View {
         Form {
@@ -203,29 +201,82 @@ struct LaunchPassView: View {
     }
 }
 
-// MARK: - 播放下载选项
+// MARK: - 播放下载选项（1:1 复刻原版安卓 activity_play_download_setting.xml 全部 12 项）
 
 struct PlayDownloadView: View {
+    @AppStorage("chaseUpdates") private var chaseUpdates = false
+    @AppStorage("pinchZoom") private var pinchZoom = false
+    @AppStorage("backgroundDownload") private var backgroundDownload = false
+    @AppStorage("twoFingerDanmaku") private var twoFingerDanmaku = false
+    @AppStorage("screenFlip") private var screenFlip = true
+    @AppStorage("wifiPlay") private var wifiPlay = false
     @AppStorage("wifiOnlyDownload") private var wifiOnlyDownload = true
-    @AppStorage("rememberLastLine") private var rememberLastLine = true
-    @AppStorage("autoFullscreen") private var autoFullscreen = false
+    @AppStorage("hideSeek15") private var hideSeek15 = false
+    @AppStorage("pauseResumePrompt") private var pauseResumePrompt = false
+    @AppStorage("backgroundPlay") private var backgroundPlay = false
+    @AppStorage("fullEpisodeBuffer") private var fullEpisodeBuffer = false
+    @AppStorage("autoNextFilm") private var autoNextFilm = false
 
     var body: some View {
         Form {
             Section {
-                Toggle("仅 Wi-Fi 下载", isOn: $wifiOnlyDownload)
-                Text("开启后蜂窝网络下不进行视频下载。")
-                    .font(.system(size: 12)).foregroundColor(.secondary)
+                Toggle(isOn: $chaseUpdates) {
+                    row("追剧更新", "显示下载、收藏、收藏夹和播放记录的追剧更新提示")
+                }
+                Toggle(isOn: $pinchZoom) {
+                    row("双指缩放画面", "双指放大或缩小播放画面")
+                }
+                Toggle(isOn: $backgroundDownload) {
+                    row("允许后台下载", "默认关闭，开启下载通知，提高熄屏和后台下载稳定性；关闭不停止已开始的下载")
+                }
             }
             Section {
-                Toggle("记住上次选择的线路", isOn: $rememberLastLine)
+                Toggle(isOn: $twoFingerDanmaku) {
+                    row("双指双击开关弹幕", "默认关闭，两根手指连续轻点屏幕两次，开启或关闭弹幕")
+                }
+                Toggle(isOn: $screenFlip) {
+                    row("屏幕翻转", "全屏播放时允许按设备方向翻转，默认开启")
+                }
             }
             Section {
-                Toggle("点击播放直接进入全屏", isOn: $autoFullscreen)
+                Toggle(isOn: $wifiPlay) {
+                    row("仅允许 Wi-Fi 播放", "限制新发起的网络播放，本地视频不受影响")
+                }
+                Toggle(isOn: $wifiOnlyDownload) {
+                    row("仅允许 Wi-Fi 下载", "仅限制开启后新建的任务，已有任务不受影响")
+                }
+            }
+            Section {
+                Toggle(isOn: $hideSeek15) {
+                    row("关闭15秒快进快退", "开启后隐藏普通/全屏15秒按钮和中央播放键；关闭后恢复，小窗保留")
+                }
+                Toggle(isOn: $pauseResumePrompt) {
+                    row("暂停时显示继续播放", "普通视频、下载和直播暂停时显示提示，一起看不受影响")
+                }
+                Toggle(isOn: $backgroundPlay) {
+                    row("允许后台播放", "切到后台时继续播放声音")
+                }
+            }
+            Section {
+                Toggle(isOn: $fullEpisodeBuffer) {
+                    row("缓冲全片", "播放时继续缓冲支持缓存的当前点播整集，受可用空间和缓存上限限制")
+                }
+                Toggle(isOn: $autoNextFilm) {
+                    row("播完后播放下一部", "仅从分类页进入时生效，最后一集播完后按当前列表顺序播放下一部，从第1集开始")
+                }
             }
         }
         .navigationTitle("播放下载")
         .navigationBarTitleDisplayMode(.inline)
+        .tint(.red)
+    }
+
+    @ViewBuilder
+    private func row(_ title: String, _ desc: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.system(size: 15)).foregroundColor(.primary)
+            Text(desc).font(.system(size: 11)).foregroundColor(.secondary)
+        }
     }
 }
 

@@ -13,6 +13,9 @@ private struct PrefetchedEp {
 final class PlaySession: ObservableObject {
     @Published var media: ResolvedMedia?
     @Published var title: String = ""
+    /// 全屏顶栏两行展示：剧名 / 当前集
+    @Published var filmTitle: String = ""
+    @Published var epTitle: String = ""
     @Published var hint: String?
     /// 每成功开播一集 +1：即使两集 URL 相同也强制重建播放器
     @Published var seq: Int = 0
@@ -218,8 +221,10 @@ struct DetailView: View {
                            onProgress: { if !showPlayer { maybePrefetchNext(progress: $0) } })
                 VStack(spacing: 8) {
                     Button {
-                        // 打开全屏前同步标题/提示（全屏内读 session）
+                        // 打开全屏前同步剧名/集数/提示（全屏内读 session）
                         session.title = fullTitle
+                        session.filmTitle = showTitle
+                        session.epTitle = Txt.clean(currentEp?.name ?? "")
                         session.hint = resolving ? (resolveStatus ?? "正在加载…") : nil
                         showPlayer = true
                     } label: {
@@ -475,6 +480,8 @@ struct DetailView: View {
         session.media = media
         let epName = Txt.clean(ep.name)
         session.title = epName.isEmpty ? showTitle : "\(showTitle) · \(epName)"
+        session.filmTitle = showTitle
+        session.epTitle = epName
         session.hint = nil
         // 注意：不强制关全屏——全屏看到结尾自动衔接下一集时保持全屏，只换播放源
         HistoryStore.shared.record(vodId: vid,
@@ -620,6 +627,8 @@ struct DetailView: View {
         currentEpPos = -1
         session.media = nil
         session.title = vtitle
+        session.filmTitle = vtitle
+        session.epTitle = ""
         session.hint = nil
         resolveError = nil
         expandIntro = false

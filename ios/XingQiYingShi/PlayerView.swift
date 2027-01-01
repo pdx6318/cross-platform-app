@@ -92,11 +92,12 @@ struct PlayerView: UIViewControllerRepresentable {
                 }
             }
         }
-        // 播完回调（系统通知名字符串与 AVPlayerItemDidPlayToEndTime 常量一致）
+        // 播完回调：必须用系统常量 AVPlayerItem.didPlayToEndTimeNotification
+        // 根因：0.2.0 手写字符串 "AVPlayerItemDidPlayToEndTime" 少了 Notification 后缀，
+        // 与系统通知名不相等 → 回调永远收不到 → 播完自动下一集不生效（内嵌、全屏都不生效）
         if let cb = onEnded {
-            let endName = NSNotification.Name("AVPlayerItemDidPlayToEndTime")
             context.coordinator.endObserver = NotificationCenter.default.addObserver(
-                forName: endName, object: item, queue: .main
+                forName: AVPlayerItem.didPlayToEndTimeNotification, object: item, queue: .main
             ) { _ in cb() }
         }
         vc.player = player
@@ -128,23 +129,24 @@ struct PlayerView: UIViewControllerRepresentable {
 
 // 全屏沉浸播放（对齐安卓：黑底、无状态栏、自带控制条、返回按钮）
 // - 屏幕翻转开启时允许横竖屏旋转；退出全屏恢复竖屏
-// - 播完后自动播放下一部/下一集（设置-播放下载-播完后播放下一部）
+// - 订阅 PlaySession：换集时片源/标题/加载提示实时刷新（fullScreenCover 闭包捕获的是打开那一刻的快照，
+//   直接把 url 当参数传进来换集不会刷新，这是 0.2.0 全屏不衔接下一集的第二个原因）
 struct FullScreenPlayer: View {
-    let title: String
-    let url: URL
-    var headers: [String: String] = [:]
-    var hint: String? = nil
-    var onEnded: (() -> Void)? = nil
+    @ObservedObject var session: PlaySession
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         ZStack(alignment: .topLeading) {
             Color.black.ignoresSafeArea()
-            PlayerView(url: url, headers: headers, onEnded: onEnded)
-                .ignoresSafeArea()
+            if let m = session.media {
+                PlayerView(url: m.url, headers: m.headers, paused: false,
+                           onEnded: { session.onEnded?(m.url) })
+                    .id("\(m.url.absoluteString)#\(session.seq)")
+                    .ignoresSafeArea()
+            }
 
             // 自动衔接下一集时的加载提示（覆盖在黑屏上，不挡触摸）
-            if let hint = hint {
+            if let hint = session.hint {
                 VStack(spacing: 8) {
                     ProgressView().tint(.white)
                     Text(hint)
@@ -169,7 +171,7 @@ struct FullScreenPlayer: View {
                         .frame(width: 40, height: 40)
                         .contentShape(Rectangle())
                 }
-                Text(title)
+                Text(session.title)
                     .font(.system(size: 15, weight: .medium))
                     .foregroundColor(.white)
                     .lineLimit(1)

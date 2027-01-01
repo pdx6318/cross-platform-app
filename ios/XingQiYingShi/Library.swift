@@ -259,6 +259,7 @@ final class HLSDownloader {
     private static func aesDecrypt(_ data: Data, key: Data, iv: Data) -> Data? {
         guard key.count == kCCKeySizeAES128, iv.count == kCCBlockSizeAES128, data.count > 0 else { return nil }
         var out = Data(count: data.count + kCCBlockSizeAES128)
+        let outCount = out.count
         var outLen = 0
         let status = out.withUnsafeMutableBytes { ob -> CCCryptorStatus in
             data.withUnsafeBytes { db -> CCCryptorStatus in
@@ -268,7 +269,7 @@ final class HLSDownloader {
                                 CCOptions(kCCOptionPKCS7Padding),
                                 kb.baseAddress, key.count, ib.baseAddress,
                                 db.baseAddress, data.count,
-                                ob.baseAddress, out.count, &outLen)
+                                ob.baseAddress, outCount, &outLen)
                     }
                 }
             }

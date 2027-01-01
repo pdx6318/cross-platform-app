@@ -21,9 +21,6 @@ enum OrientationLock {
 }
 
 // 全局播放器注册表：页面退出时强制暂停所有存活播放器
-// 根因：SwiftUI 对 UIViewControllerRepresentable 的 dismantle 在导航 pop 时不保证回调，
-// AVPlayer 会继续持有音频会话在后台出声；连续打开多部影片会叠加多个实例。
-// makeUIViewController 注册、dismantle 注销；DetailView/LocalPlayerView onDisappear 兜底 pauseAll。
 final class PlayerRegistry {
     static let shared = PlayerRegistry()
     private var players: [WeakPlayer] = []
@@ -52,22 +49,18 @@ final class PlayerRegistry {
     }
 }
 
-// 播放器：可嵌入（详情页顶部）也可全屏覆盖使用
+// 播放器：内嵌与全屏共享同一个 AVPlayer（session.player）
+// - 点右上角自定义全屏 / 左上角系统全屏都不会暂停、不会从头播，进度与播放状态完全连续
+// - 换集用 replaceCurrentItem 原地换源，系统全屏 presentation 不会被销毁（v0.2.6 修复黑屏）
 // - headers：解析接口下发的 Referer/UA 等防盗链请求头
-// - paused：由外部控制暂停/恢复（进全屏时暂停内嵌实例，退全屏恢复），只在布尔变化时干预，不干扰用户手动暂停
 // - onEnded：本集播完回调（入参是播完那一集的 URL，用于精确衔接下一集）
-// - onProgress：播放进度 0~1，供详情页在播到一半时后台预取/预缓存下一集
-//
-// v0.2.6 关键修复：换集时不再靠 SwiftUI .id 重建整个 AVPlayerViewController，
-// 而是在 updateUIViewController 里 replaceCurrentItem 原地换源。
-// 根因：点 AVPlayerViewController 左上角系统全屏按钮时，VC 由系统全屏 window 呈现，
-// SwiftUI 不管理这个 presentation；旧版换集改变 .id → dismantleUIViewController → vc.player = nil，
-// 系统全屏画面残留成黑屏并停在上一集末尾，既看不到下一集也收不到播完通知。
-// 原地换源后，系统全屏与自定义全屏都能无缝接下一集。
+// - onProgress：播放进度 0~1，供详情页在播到一半时后台预缓存下一集
 struct PlayerView: UIViewControllerRepresentable {
     let url: URL
     var headers: [String: String] = [:]
     var paused = false
+    var session: PlaySession? = nil
+    var active = true
     var onEnded: ((URL) -> Void)? = nil
     var onProgress: ((Double) -> Void)? = nil
 
@@ -79,6 +72,7 @@ struct PlayerView: UIViewControllerRepresentable {
         var timeObserver: Any?
         var onEnded: ((URL) -> Void)?
         var onProgress: ((Double) -> Void)?
+        var sharedPlayer: AVPlayer?
     }
     func makeCoordinator() -> Coord { Coord() }
 
@@ -97,8 +91,7 @@ struct PlayerView: UIViewControllerRepresentable {
             NotificationCenter.default.removeObserver(ob)
             context.coordinator.endObserver = nil
         }
-        // 根因：0.2.0 手写字符串 "AVPlayerItemDidPlayToEndTime" 少了 Notification 后缀，
-        // 与系统通知名不相等 → 回调永远收不到 → 播完自动下一集不生效
+        // 根因：0.2.0 手写字符串 "AVPlayerItemDidPlayToEndTime" 少了 Notification 后缀
         let coord = context.coordinator
         context.coordinator.endObserver = NotificationCenter.default.addObserver(
             forName: AVPlayerItem.didPlayToEndTimeNotification, object: item, queue: .main
@@ -109,18 +102,12 @@ struct PlayerView: UIViewControllerRepresentable {
         }
     }
 
-    func makeUIViewController(context: Context) -> AVPlayerViewController {
-        let vc = AVPlayerViewController()
-        let item = makeItem(url: url, headers: headers)
-        let player = AVPlayer(playerItem: item)
-        player.automaticallyWaitsToMinimizeStalling = true
-
-        // 允许后台播放：切到后台时继续播放声音
+    /// 全片缓冲 + 后台播放配置
+    private func applyPlaybackOptions(player: AVPlayer, item: AVPlayerItem) {
         if UserDefaults.standard.bool(forKey: "backgroundPlay") {
             try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
             try? AVAudioSession.sharedInstance().setActive(true)
         }
-        // 缓冲全片：播放时继续缓冲当前点播整集
         if UserDefaults.standard.bool(forKey: "fullEpisodeBuffer") {
             Task { @MainActor in
                 if let dur = try? await item.asset.load(.duration).seconds, dur.isFinite, dur > 0 {
@@ -128,13 +115,11 @@ struct PlayerView: UIViewControllerRepresentable {
                 }
             }
         }
-        context.coordinator.onEnded = onEnded
-        context.coordinator.onProgress = onProgress
-        context.coordinator.lastURL = url
-        context.coordinator.lastHeaders = headers
-        attachEndObserver(item: item, context: context)
+    }
 
-        // 每 1 秒上报一次播放进度，用于半集时后台预取下一集
+    /// 每秒上报播放进度，用于半集时后台预取下一集
+    private func attachTimeObserver(player: AVPlayer, context: Context) {
+        if let to = context.coordinator.timeObserver { player.removeTimeObserver(to) }
         let coord = context.coordinator
         context.coordinator.timeObserver = player.addPeriodicTimeObserver(
             forInterval: CMTime(seconds: 1, preferredTimescale: 1), queue: .main
@@ -145,36 +130,82 @@ struct PlayerView: UIViewControllerRepresentable {
             let p = min(max(time.seconds / dur, 0), 1)
             coord.onProgress?(p)
         }
+    }
 
-        vc.player = player
+    func makeUIViewController(context: Context) -> AVPlayerViewController {
+        let vc = AVPlayerViewController()
+        let player: AVPlayer
+        if let s = session, let existing = s.player {
+            player = existing
+            if let item = player.currentItem {
+                attachEndObserver(item: item, context: context)
+                applyPlaybackOptions(player: player, item: item)
+            }
+        } else {
+            let item = makeItem(url: url, headers: headers)
+            let p = AVPlayer(playerItem: item)
+            p.automaticallyWaitsToMinimizeStalling = true
+            if let s = session {
+                s.player = p
+                context.coordinator.sharedPlayer = p
+                PlayerRegistry.shared.register(p)
+            }
+            player = p
+            attachEndObserver(item: item, context: context)
+            applyPlaybackOptions(player: player, item: item)
+        }
+        context.coordinator.onEnded = onEnded
+        context.coordinator.onProgress = onProgress
+        context.coordinator.lastURL = url
+        context.coordinator.lastHeaders = headers
+        context.coordinator.lastPaused = session == nil ? paused : false
+        attachTimeObserver(player: player, context: context)
+
+        vc.player = active ? player : nil
         vc.videoGravity = .resizeAspect
         vc.showsPlaybackControls = true
-        PlayerRegistry.shared.register(player)
-        context.coordinator.lastPaused = paused
-        if !paused { player.playImmediately(atRate: 1.0) }
+        if context.coordinator.sharedPlayer == nil && session == nil {
+            PlayerRegistry.shared.register(player)
+        }
+        if !context.coordinator.lastPaused { player.playImmediately(atRate: 1.0) }
         return vc
     }
 
     func updateUIViewController(_ vc: AVPlayerViewController, context: Context) {
-        guard let p = vc.player else { return }
         let coord = context.coordinator
         coord.onEnded = onEnded
         coord.onProgress = onProgress
 
-        // 换集/换线路：原地替换 item，保留同一个 AVPlayer 与 AVPlayerViewController（系统全屏不会掉）
+        if let s = session, let p = s.player {
+            // 共享模式：只切换「哪个 VC 显示这个播放器」，绝不 pause，进度完全连续
+            if active {
+                if vc.player !== p { vc.player = p }
+            } else if vc.player != nil {
+                vc.player = nil
+            }
+            coord.lastPaused = false
+            let curURL = (p.currentItem?.asset as? AVURLAsset)?.url
+            if curURL != url || coord.lastHeaders != headers {
+                coord.lastURL = url
+                coord.lastHeaders = headers
+                let newItem = makeItem(url: url, headers: headers)
+                attachEndObserver(item: newItem, context: context)
+                applyPlaybackOptions(player: p, item: newItem)
+                p.replaceCurrentItem(with: newItem)
+                p.playImmediately(atRate: 1.0)
+            }
+            return
+        }
+
+        // 独立模式（无 session）：维持原地换源，兼容系统全屏
+        guard let p = vc.player else { return }
         if coord.lastURL != url || coord.lastHeaders != headers {
             coord.lastURL = url
             coord.lastHeaders = headers
             let newItem = makeItem(url: url, headers: headers)
             attachEndObserver(item: newItem, context: context)
+            applyPlaybackOptions(player: p, item: newItem)
             p.replaceCurrentItem(with: newItem)
-            if UserDefaults.standard.bool(forKey: "fullEpisodeBuffer") {
-                Task { @MainActor in
-                    if let dur = try? await newItem.asset.load(.duration).seconds, dur.isFinite, dur > 0 {
-                        newItem.preferredForwardBufferDuration = dur
-                    }
-                }
-            }
             if !paused { p.playImmediately(atRate: 1.0) }
         }
         if coord.lastPaused != paused {
@@ -187,18 +218,21 @@ struct PlayerView: UIViewControllerRepresentable {
         if let ob = coordinator.endObserver {
             NotificationCenter.default.removeObserver(ob)
         }
-        if let to = coordinator.timeObserver, let p = vc.player {
+        let player = coordinator.sharedPlayer ?? vc.player
+        if let to = coordinator.timeObserver, let p = player {
             p.removeTimeObserver(to)
         }
-        vc.player?.pause()
-        if let p = vc.player { PlayerRegistry.shared.unregister(p) }
+        // 共享播放器由 PlaySession 持有，退出单个 VC 时只摘掉 VC 绑定，不暂停、不注销
+        if coordinator.sharedPlayer == nil {
+            vc.player?.pause()
+            if let p = vc.player { PlayerRegistry.shared.unregister(p) }
+        }
         vc.player = nil
     }
 }
 
 // 全屏沉浸播放（对齐安卓：黑底、无状态栏、自带控制条、返回按钮）
-// - 屏幕翻转开启时允许横竖屏旋转；退出全屏恢复竖屏
-// - 订阅 PlaySession：换集时片源/标题/加载提示实时刷新
+// - 订阅 PlaySession：复用同一个 AVPlayer 与标题/加载提示，换集/进全屏全程不中断
 struct FullScreenPlayer: View {
     @ObservedObject var session: PlaySession
     @Environment(\.dismiss) private var dismiss
@@ -207,7 +241,7 @@ struct FullScreenPlayer: View {
         ZStack(alignment: .topLeading) {
             Color.black.ignoresSafeArea()
             if let m = session.media {
-                PlayerView(url: m.url, headers: m.headers, paused: false,
+                PlayerView(url: m.url, headers: m.headers, session: session, active: true,
                            onEnded: { session.onEnded?($0) },
                            onProgress: { session.onProgress?($0) })
                     .ignoresSafeArea()

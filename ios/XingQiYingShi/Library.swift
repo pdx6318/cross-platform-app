@@ -3,6 +3,7 @@ import UniformTypeIdentifiers
 import Network
 import AVFoundation
 import AVKit
+import CommonCrypto
 
 // MARK: - 观看历史存储
 
@@ -80,9 +81,220 @@ enum NetCheck {
     }
 }
 
+// MARK: - HLS(m3u8) 分段下载器
+// 与安卓版下载对等：拉取 m3u8（支持 master→variant 两级）→ 逐段下载 ts 分段（支持
+// AES-128 加密段解密与 fMP4 init 段）→ 顺序拼接成本地 .ts 文件，AVPlayer 可直接播放。
+
+final class HLSDownloader {
+
+    static func run(url: URL, headers: [String: String], dest: URL,
+                    onProgress: @escaping (Double) -> Void,
+                    isCancelled: @escaping () -> Bool) async -> Bool {
+        do {
+            let text = try await fetchPlaylistText(url, headers: headers)
+            let variantURL = try await resolveVariant(url: url, text: text, headers: headers)
+            let (playlistURL, playlistText) = variantURL ?? (url, text)
+            return try await downloadSegments(playlistURL: playlistURL,
+                                              text: playlistText,
+                                              headers: headers,
+                                              dest: dest,
+                                              onProgress: onProgress,
+                                              isCancelled: isCancelled)
+        } catch {
+            return false
+        }
+    }
+
+    private static func request(_ url: URL, headers: [String: String]) -> URLRequest {
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 30
+        for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
+        return req
+    }
+
+    private static func fetchPlaylistText(_ url: URL, headers: [String: String]) async throws -> String {
+        let (data, resp) = try await URLSession.shared.data(for: request(url, headers: headers))
+        guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw URLError(.badServerResponse)
+        }
+        guard let s = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else {
+            throw URLError(.cannotDecodeContentData)
+        }
+        return s
+    }
+
+    /// master playlist 时下钻到第一个 variant（最高带宽优先）
+    private static func resolveVariant(url: URL, text: String, headers: [String: String]) async throws -> (URL, String)? {
+        guard text.contains("#EXT-X-STREAM-INF") else { return nil }
+        let lines = text.components(separatedBy: .newlines)
+        var best: (bandwidth: Int, uri: String)? = nil
+        var i = 0
+        while i < lines.count {
+            let l = lines[i].trimmingCharacters(in: .whitespaces)
+            if l.hasPrefix("#EXT-X-STREAM-INF") {
+                var j = i + 1
+                while j < lines.count, lines[j].trimmingCharacters(in: .whitespaces).isEmpty
+                        || lines[j].trimmingCharacters(in: .whitespaces).hasPrefix("#") { j += 1 }
+                if j < lines.count {
+                    let bw = Int(bwValue(l, "BANDWIDTH")) ?? 0
+                    if best == nil || bw > best!.bandwidth {
+                        best = (bw, lines[j].trimmingCharacters(in: .whitespaces))
+                    }
+                }
+            }
+            i += 1
+        }
+        guard let chosen = best else { return nil }
+        let vURL = resolveURL(base: url, ref: chosen.uri)
+        let t = try await fetchPlaylistText(vURL, headers: headers)
+        return (vURL, t)
+    }
+
+    private static func bwValue(_ line: String, _ key: String) -> String {
+        for attr in line.replacingOccurrences(of: "#EXT-X-STREAM-INF:", with: "").split(separator: ",") {
+            let kv = attr.split(separator: "=", maxSplits: 1)
+            if kv.count == 2 && kv[0].trimmingCharacters(in: .whitespaces).uppercased() == key {
+                return String(kv[1]).trimmingCharacters(in: CharacterSet(charactersIn: "\" "))
+            }
+        }
+        return ""
+    }
+
+    private static func resolveURL(base: URL, ref: String) -> URL {
+        if let u = URL(string: ref), u.scheme != nil { return u }
+        return URL(string: ref, relativeTo: base) ?? base
+    }
+
+    private static func downloadSegments(playlistURL: URL, text: String, headers: [String: String],
+                                         dest: URL,
+                                         onProgress: @escaping (Double) -> Void,
+                                         isCancelled: @escaping () -> Bool) async throws -> Bool {
+        let lines = text.components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+
+        // 解析加密 key 与 fMP4 init 段
+        var keyURL: URL? = nil
+        var keyIV: Data? = nil
+        var initSegURL: URL? = nil
+        for l in lines {
+            if l.hasPrefix("#EXT-X-KEY") {
+                let uri = attrValue(l, "URI")
+                if !uri.isEmpty { keyURL = resolveURL(base: playlistURL, ref: uri) }
+                if let ivHex = ivValue(l) { keyIV = Data(hexString: ivHex) }
+            } else if l.hasPrefix("#EXT-X-MAP") {
+                let uri = attrValue(l, "URI")
+                if !uri.isEmpty { initSegURL = resolveURL(base: playlistURL, ref: uri) }
+            }
+        }
+        var keyData: Data? = nil
+        if let ku = keyURL {
+            let (d, resp) = try await URLSession.shared.data(for: request(ku, headers: headers))
+            if let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode), d.count == 16 {
+                keyData = d
+            }
+        }
+
+        let segRefs = lines.filter { !$0.hasPrefix("#") }
+        let total = segRefs.count
+        guard total > 0 else { throw URLError(.cannotParseContent) }
+
+        // 建文件
+        try? FileManager.default.removeItem(at: dest)
+        FileManager.default.createFile(atPath: dest.path, contents: nil)
+        guard let fh = FileHandle(forWritingAtPath: dest.path) else { throw URLError(.cannotCreateFile) }
+        defer { try? fh.close() }
+
+        // fMP4 init 段
+        if let iu = initSegURL {
+            let (d, resp) = try await URLSession.shared.data(for: request(iu, headers: headers))
+            if let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) {
+                try fh.write(contentsOf: d)
+            }
+        }
+
+        for (idx, ref) in segRefs.enumerated() {
+            if isCancelled() { return false }
+            let su = resolveURL(base: playlistURL, ref: ref)
+            let (data, resp) = try await URLSession.shared.data(for: request(su, headers: headers))
+            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                throw URLError(.badServerResponse)
+            }
+            var payload = data
+            if let k = keyData {
+                let iv = keyIV ?? Data(hexString: String(format: "%032X", idx)) // 无 IV 时用媒体序号
+                if let dec = aesDecrypt(data, key: k, iv: iv) { payload = dec }
+            }
+            try fh.write(contentsOf: payload)
+            onProgress(Double(idx + 1) / Double(total))
+        }
+        return true
+    }
+
+    private static func attrValue(_ line: String, _ key: String) -> String {
+        let parts = line.split(separator: ":", maxSplits: 1)
+        let body = parts.count > 1 ? String(parts[1]) : ""
+        for attr in body.split(separator: ",") {
+            let kv = attr.split(separator: "=", maxSplits: 1)
+            if kv.count == 2 && kv[0].trimmingCharacters(in: .whitespaces).uppercased() == key {
+                return String(kv[1]).trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+            }
+        }
+        return ""
+    }
+
+    private static func ivValue(_ line: String) -> String? {
+        let body = line.split(separator: ":", maxSplits: 1).count > 1
+            ? line.split(separator: ":", maxSplits: 1)[1] : ""
+        for attr in body.split(separator: ",") {
+            let kv = attr.split(separator: "=", maxSplits: 1)
+            if kv.count == 2 && kv[0].trimmingCharacters(in: .whitespaces).uppercased() == "IV" {
+                return String(kv[1]).trimmingCharacters(in: CharacterSet(charactersIn: "\" 0x"))
+            }
+        }
+        return nil
+    }
+
+    /// AES-128-CBC PKCS7 解密（HLS 标准 EXT-X-KEY）
+    private static func aesDecrypt(_ data: Data, key: Data, iv: Data) -> Data? {
+        guard key.count == kCCKeySizeAES128, iv.count == kCCBlockSizeAES128, data.count > 0 else { return nil }
+        var out = Data(count: data.count + kCCBlockSizeAES128)
+        var outLen = 0
+        let status = out.withUnsafeMutableBytes { ob -> CCCryptorStatus in
+            data.withUnsafeBytes { db -> CCCryptorStatus in
+                key.withUnsafeBytes { kb -> CCCryptorStatus in
+                    iv.withUnsafeBytes { ib -> CCCryptorStatus in
+                        CCCrypt(CCOperation(kCCDecrypt), CCAlgorithm(kCCAlgAES128),
+                                CCOptions(kCCOptionPKCS7Padding),
+                                kb.baseAddress, key.count, ib.baseAddress,
+                                db.baseAddress, data.count,
+                                ob.baseAddress, out.count, &outLen)
+                    }
+                }
+            }
+        }
+        guard status == kCCSuccess, outLen > 0 else { return nil }
+        return out.prefix(outLen)
+    }
+}
+
+extension Data {
+    init(hexString: String) {
+        var d = Data()
+        var hex = hexString.trimmingCharacters(in: .whitespaces)
+        if hex.count % 2 == 1 { hex = "0" + hex }
+        var idx = hex.startIndex
+        while idx < hex.endIndex, let hi = hex[idx].hexDigitValue,
+              let nx = hex.index(idx, offsetBy: 1, limitedBy: hex.endIndex),
+              let lo = hex[nx].hexDigitValue {
+            d.append(UInt8(hi << 4 | lo))
+            idx = hex.index(after: nx)
+        }
+        self = d
+    }
+}
+
 // MARK: - 下载管理
-// 与安卓版对齐：直链(mp4 等)走 URLSession 下载；m3u8(HLS) 走 AVAssetDownloadTask 离线缓存，
-// 下载完成是本机 .movpkg 缓存包，AVPlayer 可直接播放，等同安卓版离线视频。
 
 struct DownloadItem: Codable, Identifiable {
     let id: String           // vodId + epName 唯一
@@ -91,6 +303,7 @@ struct DownloadItem: Codable, Identifiable {
     var epName: String
     var remoteURLString: String
     var kind: Kind = .file
+    var headers: [String: String] = [:]
     var progress: Double = 0
     var state: State = .downloading
     var localPath: String?
@@ -111,29 +324,8 @@ final class DownloadManager: ObservableObject {
 
     private let persistKey = "downloadItems"
     private var fileTasks: [String: URLSessionDownloadTask] = [:]
-    private var hlsTasks: [String: AVAssetDownloadTask] = [:]
     private var fileDelegates: [String: FileDelegate] = [:]
-    private var durations: [String: Double] = [:]
-
-    private lazy var fileSession: URLSession = {
-        let cfg = URLSessionConfiguration.default
-        cfg.timeoutIntervalForRequest = 60
-        return URLSession(configuration: cfg, delegate: nil, delegateQueue: nil)
-    }()
-
-    private lazy var hlsSession: AVAssetDownloadURLSession = {
-        let cfg = URLSessionConfiguration.background(withIdentifier: "com.xingqi.hls.download")
-        cfg.isDiscretionary = false
-        cfg.sessionSendsLaunchEvents = true
-        cfg.allowsCellularAccess = true
-        let s = AVAssetDownloadURLSession(configuration: cfg,
-                                          assetDownloadDelegate: hlsDelegate,
-                                          delegateQueue: nil)
-        return s
-    }()
-
-    /// HLS 会话级代理（AVAssetDownloadTask 的代理只能挂在会话上，按 taskIdentifier 路由）
-    private lazy var hlsDelegate: HLSDelegate = HLSDelegate(manager: self)
+    private var hlsCancelled: [String: Bool] = [:]
 
     init() {
         restore()
@@ -181,7 +373,7 @@ final class DownloadManager: ObservableObject {
 
     /// 发起下载。返回 nil=已开始；返回文案=拒绝原因（仅 Wi-Fi 限制等）
     @discardableResult
-    func start(vodId: Int, title: String, epName: String, url: URL) -> String? {
+    func start(vodId: Int, title: String, epName: String, url: URL, headers: [String: String] = [:]) -> String? {
         let ep = Txt.clean(epName)
         let id = "\(vodId)_\(ep)"
         if items.contains(where: { $0.id == id }) { return nil }
@@ -198,13 +390,14 @@ final class DownloadManager: ObservableObject {
                                 title: Txt.clean(title),
                                 epName: ep,
                                 remoteURLString: url.absoluteString,
-                                kind: isHLS ? .hls : .file)
+                                kind: isHLS ? .hls : .file,
+                                headers: headers)
         items.insert(item, at: 0)
         persist()
         if isHLS {
-            startHLS(id: id, url: url)
+            startHLS(id: id, url: url, headers: headers)
         } else {
-            startFile(id: id, url: url)
+            startFile(id: id, url: url, headers: headers)
         }
         return nil
     }
@@ -213,50 +406,51 @@ final class DownloadManager: ObservableObject {
     func retry(_ item: DownloadItem) {
         items.removeAll { $0.id == item.id }
         persist()
-        _ = start(vodId: item.vodId, title: item.title, epName: item.epName, url: item.remoteURL)
+        _ = start(vodId: item.vodId, title: item.title, epName: item.epName,
+                  url: item.remoteURL, headers: item.headers)
     }
 
-    private func startFile(id: String, url: URL) {
+    private func startFile(id: String, url: URL, headers: [String: String]) {
         let del = FileDelegate(id: id, manager: self)
         fileDelegates[id] = del
-        let task = fileSession.downloadTask(with: url)
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 60
+        for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
+        let task = fileSession.downloadTask(with: req)
         task.delegate = del
         fileTasks[id] = task
         task.resume()
     }
 
-    private func startHLS(id: String, url: URL) {
-        let dest = downloadDir().appendingPathComponent(safeName(id) + ".movpkg")
-        try? FileManager.default.removeItem(at: dest)
-        let asset = AVURLAsset(url: url, options: [:])
-        guard let task = hlsSession.assetDownloadTask(
-            urlAsset: asset,
-            destination: dest,
-            options: [AVAssetDownloadTaskMinimumRequiredMediaBitrateKey: 800_000]) else {
-            DispatchQueue.main.async { self.fail(id) }
-            return
+    private lazy var fileSession: URLSession = {
+        let cfg = URLSessionConfiguration.default
+        cfg.timeoutIntervalForRequest = 60
+        return URLSession(configuration: cfg, delegate: nil, delegateQueue: nil)
+    }()
+
+    private func startHLS(id: String, url: URL, headers: [String: String]) {
+        hlsCancelled[id] = false
+        let dest = downloadDir().appendingPathComponent(safeName(id) + ".ts")
+        Task.detached(priority: .utility) { [weak self] in
+            guard let self = self else { return }
+            let ok = await HLSDownloader.run(url: url, headers: headers, dest: dest,
+                                             onProgress: { p in
+                                                 DispatchQueue.main.async {
+                                                     self.update(id) { $0.progress = p }
+                                                 }
+                                             },
+                                             isCancelled: { self.hlsCancelled[id] == true })
+            DispatchQueue.main.async {
+                if ok {
+                    self.markDone(id: id, location: dest)
+                } else if self.hlsCancelled[id] != true {
+                    self.fail(id)
+                }
+            }
         }
-        hlsDelegate.route[task.taskIdentifier] = id
-        hlsTasks[id] = task
-        task.resume()
-        // 取媒体总时长用于进度换算
-        Task {
-            let dur = (try? await asset.load(.duration).seconds) ?? 0
-            self.durations[id] = dur > 0 ? dur : 0
-        }
     }
 
-    // MARK: 状态推进（供代理回调）
-
-    func markWillDownload(id: String, location: URL) {
-        update(id) { $0.localPath = location.path }
-    }
-
-    func markProgress(id: String, loadedSeconds: Double) {
-        guard let dur = durations[id], dur > 0 else { return }
-        let p = min(1.0, max(0, loadedSeconds / dur))
-        update(id) { $0.progress = p }
-    }
+    // MARK: 状态推进
 
     func markDone(id: String, location: URL) {
         update(id) {
@@ -264,25 +458,24 @@ final class DownloadManager: ObservableObject {
             $0.progress = 1
             $0.localPath = location.path
         }
-        hlsTasks[id] = nil
         fileTasks[id] = nil
         fileDelegates[id] = nil
+        hlsCancelled[id] = nil
         persist()
     }
 
     func fail(_ id: String) {
         update(id) { $0.state = .failed }
-        hlsTasks[id] = nil
         fileTasks[id] = nil
         fileDelegates[id] = nil
+        hlsCancelled[id] = nil
         persist()
     }
 
     /// 取消（被用户主动取消）：停止任务并清理已落盘的半成品
     func cancel(_ item: DownloadItem) {
         if item.kind == .hls {
-            hlsTasks[item.id]?.cancel()
-            hlsTasks[item.id] = nil
+            hlsCancelled[item.id] = true
         } else {
             fileTasks[item.id]?.cancel()
             fileTasks[item.id] = nil
@@ -352,56 +545,6 @@ final class DownloadManager: ObservableObject {
             guard let e = error else { return }
             if (e as NSError).code == NSURLErrorCancelled { return }
             DispatchQueue.main.async { self.manager.fail(self.id) }
-        }
-    }
-
-    // MARK: - HLS 离线缓存代理（AVAssetDownloadDelegate，会话级）
-
-    final class HLSDelegate: NSObject, AVAssetDownloadDelegate {
-        let manager: DownloadManager
-        /// taskIdentifier → 业务 id
-        var route: [Int: String] = [:]
-        init(manager: DownloadManager) { self.manager = manager }
-
-        private func idOf(_ task: URLSessionTask) -> String? { route[task.taskIdentifier] }
-
-        func urlSession(_ session: URLSession, assetDownloadTask: AVAssetDownloadTask,
-                        willDownloadTo location: URL) {
-            guard let id = idOf(assetDownloadTask) else { return }
-            DispatchQueue.main.async { self.manager.markWillDownload(id: id, location: location) }
-        }
-
-        func urlSession(_ session: URLSession, assetDownloadTask: AVAssetDownloadTask,
-                        didLoad timeRange: CMTimeRange,
-                        totalLoadedTimeRanges loadedTimeRanges: [NSValue]) {
-            guard let id = idOf(assetDownloadTask) else { return }
-            var total: Double = 0
-            for v in loadedTimeRanges {
-                if let r = v as? CMTimeRange { total += r.duration.seconds }
-            }
-            DispatchQueue.main.async {
-                self.manager.markProgress(id: id, loadedSeconds: total)
-            }
-        }
-
-        func urlSession(_ session: URLSession, assetDownloadTask: AVAssetDownloadTask,
-                        didFinishDownloadingTo location: URL) {
-            guard let id = idOf(assetDownloadTask) else { return }
-            DispatchQueue.main.async {
-                self.route.removeValue(forKey: assetDownloadTask.taskIdentifier)
-                self.manager.markDone(id: id, location: location)
-            }
-        }
-
-        func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-            guard let t = task as? AVAssetDownloadTask, let id = idOf(t) else { return }
-            route.removeValue(forKey: t.taskIdentifier)
-            guard let e = error else { return }
-            if (e as NSError).code == NSURLErrorCancelled {
-                DispatchQueue.main.async { self.manager.fail(id) } // cancel() 里已删条目，这里兜底
-                return
-            }
-            DispatchQueue.main.async { self.manager.fail(id) }
         }
     }
 }
@@ -548,7 +691,7 @@ struct DownloadView: View {
     }
 }
 
-// MARK: - 本地文件播放器（离线已下载视频：mp4 / HLS .movpkg 缓存包均支持）
+// MARK: - 本地文件播放器（离线已下载视频：mp4 / 拼接 ts 均支持）
 
 struct LocalPlayerView: View {
     let fileURL: URL

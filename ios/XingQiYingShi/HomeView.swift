@@ -36,15 +36,15 @@ struct HomeView: View {
         startPoint: .top, endPoint: .bottom)
 
     var body: some View {
-        GeometryReader { geo in
-            let topInset = geo.safeAreaInsets.top
-            ZStack(alignment: .top) {
-                backgroundLayer(inset: topInset)
-                contentColumn
-                    .padding(.top, topInset)
-            }
+        VStack(spacing: 0) {
+            topArea
+            mainContent
         }
-        .ignoresSafeArea()
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // 顶部红色渐变自然占据 topArea 区域，并向上延伸到状态栏背后
+        .background(alignment: .top) {
+            Self.topGradient.ignoresSafeArea(edges: .top)
+        }
         .overlay(alignment: .bottom) { continueCard }
         .toolbar(.hidden, for: .navigationBar)
         .background(navLinkPlaying)
@@ -62,24 +62,7 @@ struct HomeView: View {
         }
     }
 
-    // 背景层：顶部红色渐变（延伸进状态栏），其余系统底色
-    private func backgroundLayer(inset: CGFloat) -> some View {
-        VStack(spacing: 0) {
-            Self.topGradient.frame(height: inset + 92)
-            Color(.systemBackground)
-        }
-        .ignoresSafeArea(edges: .top)
-    }
-
     // 内容列：顶部区 + 左右滑动的 tab 页
-    private var contentColumn: some View {
-        VStack(spacing: 0) {
-            topArea
-            mainContent
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
     private var mainContent: some View {
         Group {
             if loading && rows.isEmpty && types.isEmpty {
@@ -148,21 +131,20 @@ struct HomeView: View {
     private var topArea: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                // 搜索胶囊（点击进搜索页）
+                // 搜索胶囊（点击进搜索页；固定白底对齐安卓）
                 Button { showSearch = true } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "magnifyingglass")
                             .font(.system(size: 15))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(Color(white: 0.45))
                         Text("搜索你想看的")
                             .font(.system(size: 14))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(Color(white: 0.45))
                         Spacer()
                     }
                     .padding(.leading, 10)
                     .frame(height: 32)
-                    .background(Color(.systemBackground).opacity(0.92),
-                                in: RoundedRectangle(cornerRadius: 16))
+                    .background(Color.white, in: RoundedRectangle(cornerRadius: 16))
                 }
                 .buttonStyle(.plain)
 

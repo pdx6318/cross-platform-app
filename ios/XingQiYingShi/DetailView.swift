@@ -5,6 +5,7 @@ import SwiftUI
 struct DetailView: View {
     let vodId: Int
     let title: String
+    @StateObject private var favorites = FavoritesStore.shared
 
     @State private var detail: VodDetail?
     @State private var sources: [VodSource] = []
@@ -111,6 +112,19 @@ struct DetailView: View {
         }
         .navigationTitle(showTitle)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Button {
+                    favorites.toggle(vodId: vodId,
+                                     title: showTitle,
+                                     pic: detail?.vodPic,
+                                     remarks: detail?.vodRemarks)
+                } label: {
+                    Image(systemName: favorites.isFavorite(vodId) ? "star.fill" : "star")
+                        .foregroundColor(favorites.isFavorite(vodId) ? .yellow : .secondary)
+                }
+            }
+        }
         .onAppear { if detail == nil { load() } }
     }
 

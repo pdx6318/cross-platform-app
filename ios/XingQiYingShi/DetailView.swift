@@ -89,6 +89,9 @@ struct DetailView: View {
         _typeHint = State(initialValue: typeId)
         _resumeEpName = State(initialValue: resumeEpName)
         _resumeSeconds = State(initialValue: resumeSeconds)
+        // 关键：从「继续观看/观看历史」进入时打开自动起播开关，否则 load() 后只显示详情不播放
+        let wantsResume = resumeSeconds > 1 || !(Txt.clean(resumeEpName ?? "").isEmpty)
+        _autoPlayPending = State(initialValue: wantsResume)
     }
 
     private var showTitle: String {
@@ -471,13 +474,34 @@ struct DetailView: View {
         play(first)
     }
 
-    /// 从观看历史进入：按记忆的集名定位，并带上原播放秒数
+    /// 从观看历史进入：按记忆的集名定位（优先当前线路，其次全部线路），并带上原播放秒数
     private func playInitial() {
-        if let name = resumeEpName, !name.isEmpty,
-           let eps = sources.first?.episodes, !eps.isEmpty {
-            let clean = Txt.clean(name)
-            if let ep = eps.first(where: { Txt.clean($0.name) == clean })
-                ?? eps.first(where: { Txt.clean($0.name).contains(clean) || clean.contains(Txt.clean($0.name)) }) {
+        let clean = Txt.clean(resumeEpName ?? "")
+        if !clean.isEmpty {
+            func findEp(_ eps: [Episode], exact: Bool) -> Episode? {
+                eps.first { e in
+                    let n = Txt.clean(e.name)
+                    if exact { return n == clean }
+                    return !n.isEmpty && (n.contains(clean) || clean.contains(n))
+                }
+            }
+            var hit: (Int, Episode)?
+            if selSource >= 0, selSource < sources.count, let eps = sources[selSource].episodes {
+                if let e = findEp(eps, exact: true) ?? findEp(eps, exact: false) {
+                    hit = (selSource, e)
+                }
+            }
+            if hit == nil {
+                for (i, src) in sources.enumerated() {
+                    guard let eps = src.episodes else { continue }
+                    if let e = findEp(eps, exact: true) ?? findEp(eps, exact: false) {
+                        hit = (i, e)
+                        break
+                    }
+                }
+            }
+            if let (lineIdx, ep) = hit {
+                selSource = lineIdx
                 pendingSeek = resumeSeconds
                 resumeSeconds = 0
                 play(ep)

@@ -12,6 +12,8 @@
 		7A0000012E0000000000000E /* SettingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A0000022E0000000000000E /* SettingView.swift */; };
 		7A0000032E0000000000000F /* SearchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A0000042E0000000000000F /* SearchView.swift */; };
 		7A0000052E00000000000010 /* RankView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A0000062E00000000000010 /* RankView.swift */; };
+		7A0000072E00000000000011 /* KeyMp4Decryptor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A0000082E00000000000011 /* KeyMp4Decryptor.swift */; };
+		7A0000092E00000000000012 /* StreamCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A00000A2E00000000000012 /* StreamCache.swift */; };
 		7A0000012E00000000000002 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A0000022E00000000000002 /* Models.swift */; };
 		7A0000012E00000000000003 /* PlayResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A0000022E00000000000003 /* PlayResolver.swift */; };
 		7A0000012E00000000000004 /* PlayerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A0000022E00000000000004 /* PlayerView.swift */; };
@@ -30,6 +32,8 @@
 		7A0000022E0000000000000E /* SettingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingView.swift; sourceTree = "<group>"; };
 		7A0000042E0000000000000F /* SearchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchView.swift; sourceTree = "<group>"; };
 		7A0000062E00000000000010 /* RankView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RankView.swift; sourceTree = "<group>"; };
+		7A0000082E00000000000011 /* KeyMp4Decryptor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyMp4Decryptor.swift; sourceTree = "<group>"; };
+		7A00000A2E00000000000012 /* StreamCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamCache.swift; sourceTree = "<group>"; };
 		7A0000022E00000000000002 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
 		7A0000022E00000000000003 /* PlayResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayResolver.swift; sourceTree = "<group>"; };
 		7A0000022E00000000000004 /* PlayerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerView.swift; sourceTree = "<group>"; };
@@ -78,6 +82,8 @@
 				7A0000022E0000000000000E /* SettingView.swift */,
 				7A0000042E0000000000000F /* SearchView.swift */,
 				7A0000062E00000000000010 /* RankView.swift */,
+				7A0000082E00000000000011 /* KeyMp4Decryptor.swift */,
+				7A00000A2E00000000000012 /* StreamCache.swift */,
 				7A0000022E00000000000007 /* CategoryView.swift */,
 				7A0000022E00000000000008 /* DetailView.swift */,
 				7A0000022E00000000000009 /* MineView.swift */,
@@ -177,6 +183,8 @@
 				7A0000012E0000000000000E /* SettingView.swift in Sources */,
 				7A0000032E0000000000000F /* SearchView.swift in Sources */,
 				7A0000052E00000000000010 /* RankView.swift in Sources */,
+				7A0000072E00000000000011 /* KeyMp4Decryptor.swift in Sources */,
+				7A0000092E00000000000012 /* StreamCache.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -241,7 +249,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.1.6;
+				MARKETING_VERSION = 0.1.7;
 				PRODUCT_BUNDLE_IDENTIFIER = com.xingqi.yingshi;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -263,7 +271,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.1.6;
+				MARKETING_VERSION = 0.1.7;
 				PRODUCT_BUNDLE_IDENTIFIER = com.xingqi.yingshi;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;

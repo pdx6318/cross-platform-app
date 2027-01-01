@@ -739,6 +739,8 @@ struct LocalPlayerView: View {
         }
         .statusBarHidden(true)
         .persistentSystemOverlays(.hidden)
+        // 关闭本地播放器兜底暂停
+        .onDisappear { PlayerRegistry.shared.pauseAll() }
     }
 }
 

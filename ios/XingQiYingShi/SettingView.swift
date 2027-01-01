@@ -207,7 +207,6 @@ struct PlayDownloadView: View {
     @AppStorage("chaseUpdates") private var chaseUpdates = false
     @AppStorage("pinchZoom") private var pinchZoom = false
     @AppStorage("backgroundDownload") private var backgroundDownload = false
-    @AppStorage("twoFingerDanmaku") private var twoFingerDanmaku = false
     @AppStorage("screenFlip") private var screenFlip = true
     @AppStorage("wifiPlay") private var wifiPlay = false
     @AppStorage("wifiOnlyDownload") private var wifiOnlyDownload = true
@@ -231,9 +230,6 @@ struct PlayDownloadView: View {
                 }
             }
             Section {
-                Toggle(isOn: $twoFingerDanmaku) {
-                    row("双指双击开关弹幕", "默认关闭，两根手指连续轻点屏幕两次，开启或关闭弹幕")
-                }
                 Toggle(isOn: $screenFlip) {
                     row("屏幕翻转", "全屏播放时允许按设备方向翻转，默认开启")
                 }

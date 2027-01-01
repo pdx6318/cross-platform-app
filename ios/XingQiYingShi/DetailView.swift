@@ -90,7 +90,8 @@ struct DetailView: View {
         // 点击内嵌播放器右上角按钮进入全屏沉浸播放
         .fullScreenCover(isPresented: $showPlayer) {
             if let cp = currentPlay {
-                FullScreenPlayer(title: showTitle, url: cp.url, headers: cp.headers)
+                FullScreenPlayer(title: showTitle, url: cp.url, headers: cp.headers,
+                                 onEnded: { playNext() })
             }
         }
         .overlay {
@@ -244,6 +245,11 @@ struct DetailView: View {
 
     private func play(_ ep: Episode) {
         guard !resolving, selSource < sources.count, let raw = ep.url else { return }
+        // 仅允许 Wi-Fi 播放：限制新发起的网络播放，本地视频不受影响
+        if UserDefaults.standard.bool(forKey: "wifiPlay") && NetCheck.isExpensive() {
+            resolveError = "当前为蜂窝网络，已开启「仅允许 Wi-Fi 播放」"
+            return
+        }
         resolving = true
         let pid = sources[selSource].playerId ?? ""
         Task {
@@ -252,15 +258,14 @@ struct DetailView: View {
                 let (u, hs) = try await PlayResolver.resolve(playerId: pid, raw: raw)
                 currentEp = ep
                 currentPlay = (u, hs)
-                // 播放下载设置：点击播放直接进入全屏
-                showPlayer = UserDefaults.standard.bool(forKey: "autoFullscreen")
+                showPlayer = false
                 // 记录观看历史
                 HistoryStore.shared.record(vodId: vodId,
                                            title: showTitle,
                                            pic: detail?.vodPic,
                                            lineName: lineName(sources[selSource]),
                                            epName: Txt.clean(ep.name))
-                // 记住上次选择的线路
+                // 记住上次选择的线路（默认开启）
                 if UserDefaults.standard.object(forKey: "rememberLastLine") == nil
                     || UserDefaults.standard.bool(forKey: "rememberLastLine") {
                     UserDefaults.standard.set(pid, forKey: "lastLine_\(vodId)")
@@ -271,7 +276,18 @@ struct DetailView: View {
         }
     }
 
-    /// 下载当前选集（解析成功后走直链下载；m3u8 暂不支持离线）
+    /// 播完自动播放下一集（「播完后播放下一部」开关控制）
+    private func playNext() {
+        guard UserDefaults.standard.bool(forKey: "autoNextFilm"),
+              selSource < sources.count,
+              let eps = sources[selSource].episodes,
+              let cur = currentEp,
+              let idx = eps.firstIndex(where: { $0.id == cur.id }),
+              idx + 1 < eps.count else { return }
+        play(eps[idx + 1])
+    }
+
+    /// 下载当前选集：直链(mp4)直接下载；m3u8 走 HLS 离线缓存（与安卓版下载对等）
     private func download(_ ep: Episode) {
         guard !resolving, selSource < sources.count, let raw = ep.url else { return }
         resolving = true

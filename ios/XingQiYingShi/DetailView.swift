@@ -72,6 +72,8 @@ struct DetailView: View {
     /// 首页「继续观看」带来的续播位置
     @State private var resumeEpName: String?
     @State private var resumeSeconds: Double = 0
+    /// 待应用到下一次开播的续播秒数
+    @State private var pendingSeek: Double = 0
     @State private var lastProgressSave: Date = .distantPast
 
     /// - listNext：从分类列表页进入时带上的「当前影片之后的列表」，用于「播完后播放下一部」

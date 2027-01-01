@@ -111,22 +111,17 @@ enum KeyMp4Decryptor {
             throw error
         }
 
-        // 5. 用 newMoov 原位替换旧 moov 区间（v0.1.9 修复黑屏根因）
-        //    剥除 sinf/senc 后 newMoov 比旧 moov 小，若直接拼接会让后面的 mdat 整体前移；
-        //    而 stco/co64 里存的是原始文件的绝对偏移 → AVPlayer 按旧偏移取帧全部错位 → 黑屏只有进度条。
-        //    因此在 newMoov 后补一个 free box 撑满旧 moov 区间：文件总长与原始文件完全一致，stco/co64 无需改动。
-        let newMoov = rewriteMoov(moovParsed).serialize()
+        // 5. 重写 moov 并重算 stco/co64（对齐牛牛 1.7.0 的 ffmpeg 方案：
+        //    ffmpeg -decryption_key <key> -i in.mp4 -map 0:v? -map 0:a? -c copy -movflags +faststart out.mp4）
+        //    旧版补 free box 撑满旧 moov 区间要求 pad == 0 || pad >= 8，个别集 pad 落在 1..7 会直接失败；
+        //    改为按 ffmpeg 方式重写紧凑 moov，并把 moov 之后的所有 chunk 偏移统一减去前移量 shift，
+        //    不依赖 free padding，任何 moov 尺寸都能得到合法可播的 faststart mp4。
+        let newMoovRaw = rewriteMoov(moovParsed)
         let oldMoovSize = Int(moovTop.size)
-        let pad = oldMoovSize - newMoov.count
-        guard pad == 0 || pad >= 8 else { throw APIError(message: "解密封装尺寸异常") }
-        var moovRegion = newMoov
-        if pad >= 8 {
-            var freeBox = Data()
-            freeBox.appendU32BE(UInt32(pad))
-            freeBox.append(contentsOf: [0x66, 0x72, 0x65, 0x65]) // "free"
-            freeBox.append(Data(count: pad - 8))
-            moovRegion.append(freeBox)
-        }
+        let shift = Int64(oldMoovSize - newMoovRaw.serialize().count)
+        guard shift >= 0 else { throw APIError(message: "解密封装尺寸异常") }
+        let moovEnd = moovTop.offset + moovTop.size
+        let moovRegion = newMoovRaw.serialize(shift: shift, moovEnd: moovEnd)
         let tmpURL = dest.deletingLastPathComponent().appendingPathComponent(dest.lastPathComponent + ".tmp")
         try? fm.removeItem(at: tmpURL)
         guard fm.createFile(atPath: tmpURL.path, contents: nil) else {
@@ -142,11 +137,10 @@ enum KeyMp4Decryptor {
         do {
             // [0, moovOffset)
             try copyRange(reader: updater, from: 0, length: moovTop.offset, writer: writer)
-            // 新 moov（+ free 补齐，撑满旧 moov 区间，保证后续 mdat 偏移不变）
+            // 新 moov（stco/co64 已按前移量重算，等价 ffmpeg -c copy -movflags +faststart）
             try writer.write(contentsOf: moovRegion)
             // [moovOffset + moovSize, fileSize)
-            let suffixStart = moovTop.offset + moovTop.size
-            try copyRange(reader: updater, from: suffixStart, length: fileSize - suffixStart, writer: writer)
+            try copyRange(reader: updater, from: moovEnd, length: fileSize - moovEnd, writer: writer)
             try? writer.close()
             try? updater.close()
         } catch {
@@ -159,6 +153,9 @@ enum KeyMp4Decryptor {
         do { try fm.moveItem(at: tmpURL, to: dest) } catch {
             throw APIError(message: "解密输出写入失败")
         }
+        // 记录解密指纹（对齐牛牛 verified-v2 缓存指纹：密钥变化即判缓存失效）
+        let fp = dest.deletingLastPathComponent().appendingPathComponent(dest.lastPathComponent + ".fingerprint")
+        try? keyHex.data(using: .utf8)?.write(to: fp)
         onProgress(1.0)
         return dest
     }
@@ -539,11 +536,13 @@ enum KeyMp4Decryptor {
         var prefix: Data = Data()
         var children: [MP4Box]? = nil
 
-        func serialize() -> Data {
+        func serialize(shift: Int64 = 0, moovEnd: Int64 = 0) -> Data {
             var body = Data()
-            if let ch = children {
+            if let shifted = shiftedChunkOffsets(shift: shift, moovEnd: moovEnd) {
+                body = shifted
+            } else if let ch = children {
                 body.append(prefix)
-                for c in ch { body.append(c.serialize()) }
+                for c in ch { body.append(c.serialize(shift: shift, moovEnd: moovEnd)) }
             } else {
                 body = payload
             }
@@ -552,6 +551,37 @@ enum KeyMp4Decryptor {
             out.append(contentsOf: type.utf8.prefix(4))
             out.append(body)
             return out
+        }
+
+        /// moov 缩小后 mdat 整体前移 shift 字节：重写 stco/co64 中位于旧 moov 之后的 chunk 绝对偏移
+        private func shiftedChunkOffsets(shift: Int64, moovEnd: Int64) -> Data? {
+            guard shift > 0 else { return nil }
+            if type == "stco" {
+                guard payload.count >= 8, let n32 = payload.rdU32(4) else { return nil }
+                let n = Int(n32)
+                guard payload.count >= 8 + n * 4 else { return nil }
+                var out = Data(payload.prefix(8))
+                for i in 0..<n {
+                    let v = Int64(payload.rdU32(8 + 4 * i) ?? 0)
+                    let nv = (v >= moovEnd) ? (v - shift) : v
+                    out.appendU32BE(UInt32(nv))
+                }
+                return out
+            }
+            if type == "co64" {
+                guard payload.count >= 8, let n32 = payload.rdU32(4) else { return nil }
+                let n = Int(n32)
+                guard payload.count >= 8 + n * 8 else { return nil }
+                var out = Data(payload.prefix(8))
+                for i in 0..<n {
+                    let v64 = payload.rdU64(8 + 8 * i) ?? 0
+                    let v = v64 > UInt64(Int64.max) ? Int64.max : Int64(v64)
+                    let nv = (v >= moovEnd) ? (v - shift) : v
+                    out.append(contentsOf: withUnsafeBytes(of: UInt64(nv).bigEndian) { Array($0) })
+                }
+                return out
+            }
+            return nil
         }
     }
 

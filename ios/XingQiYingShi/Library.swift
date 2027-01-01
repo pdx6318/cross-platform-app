@@ -370,7 +370,14 @@ final class DownloadManager: ObservableObject {
             switch x.state {
             case .done:
                 if let p = x.localPath, fm.fileExists(atPath: p) {
-                    x.progress = 1
+                    // v0.1.9: 旧版 keymp4 解密产物 stco 偏移错位（播放黑屏）→ 校验不通过则作废重下
+                    if x.kind == .keymp4, !KeyMp4Decryptor.isHealthyMP4(at: URL(fileURLWithPath: p)) {
+                        try? fm.removeItem(atPath: p)
+                        x.state = .failed
+                        x.localPath = nil
+                    } else {
+                        x.progress = 1
+                    }
                 } else {
                     x.state = .failed
                     x.localPath = nil
@@ -383,6 +390,7 @@ final class DownloadManager: ObservableObject {
             }
             return x
         }
+        persist()
     }
 
     private func persist() {

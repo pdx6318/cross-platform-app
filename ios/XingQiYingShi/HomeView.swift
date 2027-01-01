@@ -1,11 +1,12 @@
 import SwiftUI
 
-// 首页：安卓风红色顶栏 + /main 聚合
+// 首页：安卓风红色顶栏 + /main 聚合；行标题「更多」进入栏目列表页（无限下滑）
 struct HomeView: View {
     @State private var rows: [HomeRow] = []
     @State private var loading = false
     @State private var error: String?
     @State private var playing: VodItem?
+    @State private var moreRow: HomeRow?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -40,7 +41,8 @@ struct HomeView: View {
                     ScrollView {
                         LazyVStack(spacing: 18) {
                             ForEach(rows) { row in
-                                HomeRowView(row: row) { item in playing = item }
+                                HomeRowView(row: row, onTap: { playing = $0 },
+                                            onMore: { moreRow = $0 })
                             }
                         }
                         .padding(.vertical)
@@ -55,6 +57,18 @@ struct HomeView: View {
                     if let p = playing { DetailView(vodId: p.vodId, title: p.vodName ?? "") }
                 },
                 isActive: Binding(get: { playing != nil }, set: { if !$0 { playing = nil } }),
+                label: { EmptyView() }
+            )
+            .hidden()
+        )
+        .background(
+            NavigationLink(
+                destination: Group {
+                    if let m = moreRow, let tid = m.typeId, tid > 0 {
+                        ListPage(typeId: tid, title: m.title ?? "")
+                    }
+                },
+                isActive: Binding(get: { moreRow != nil }, set: { if !$0 { moreRow = nil } }),
                 label: { EmptyView() }
             )
             .hidden()

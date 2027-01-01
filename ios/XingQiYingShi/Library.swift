@@ -741,3 +741,105 @@ struct LocalPlayerView: View {
         .persistentSystemOverlays(.hidden)
     }
 }
+
+// MARK: - 本地收藏（图3「我的收藏」入口；无痕模式下同样不记录）
+
+struct FavoriteItem: Codable, Identifiable {
+    let vodId: Int
+    var title: String
+    var pic: String
+    var remarks: String
+    var time: Date
+
+    var id: Int { vodId }
+}
+
+final class FavoritesStore: ObservableObject {
+    static let shared = FavoritesStore()
+    private let key = "favorites"
+    @Published var items: [FavoriteItem] = []
+
+    init() {
+        if let data = UserDefaults.standard.data(forKey: key),
+           let saved = try? JSONDecoder().decode([FavoriteItem].self, from: data) {
+            items = saved
+        }
+    }
+
+    func isFavorite(_ vodId: Int) -> Bool {
+        items.contains { $0.vodId == vodId }
+    }
+
+    func toggle(vodId: Int, title: String, pic: String?, remarks: String?) -> Bool {
+        if items.contains(where: { $0.vodId == vodId }) {
+            items.removeAll { $0.vodId == vodId }
+            UserDefaults.standard.set(false, forKey: "fav_\(vodId)")
+            persist()
+            return false
+        }
+        if UserDefaults.standard.bool(forKey: "incognito") { return false }
+        items.insert(FavoriteItem(vodId: vodId,
+                                  title: Txt.clean(title),
+                                  pic: pic ?? "",
+                                  remarks: Txt.clean(remarks ?? ""),
+                                  time: Date()), at: 0)
+        UserDefaults.standard.set(true, forKey: "fav_\(vodId)")
+        persist()
+        return true
+    }
+
+    func remove(at offsets: IndexSet) {
+        let ids = offsets.map { items[$0].vodId }
+        items.remove(atOffsets: offsets)
+        ids.forEach { UserDefaults.standard.set(false, forKey: "fav_\($0)") }
+        persist()
+    }
+
+    private func persist() {
+        if let data = try? JSONEncoder().encode(items) {
+            UserDefaults.standard.set(data, forKey: key)
+        }
+    }
+}
+
+// 我的收藏页：网格展示本地收藏
+struct FavoritesView: View {
+    @StateObject private var store = FavoritesStore.shared
+
+    var body: some View {
+        Group {
+            if store.items.isEmpty {
+                VStack(spacing: 10) {
+                    Image(systemName: "star")
+                        .font(.system(size: 40)).foregroundColor(.secondary)
+                    Text("还没有收藏的影片")
+                        .font(.system(size: 14)).foregroundColor(.secondary)
+                    Text("在详情页点右上角 ☆ 收藏")
+                        .font(.system(size: 12)).foregroundColor(.secondary.opacity(0.7))
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    let cols = [GridItem(.adaptive(minimum: 105), spacing: 10)]
+                    LazyVGrid(columns: cols, spacing: 12) {
+                        ForEach(store.items) { f in
+                            NavigationLink {
+                                DetailView(vodId: f.vodId, title: f.title)
+                            } label: {
+                                VodCard(item: VodItem(vodId: f.vodId,
+                                                      vodName: f.title,
+                                                      vodPic: f.pic,
+                                                      vodRemarks: f.remarks),
+                                        width: 105)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal)
+                }
+            }
+        }
+        .navigationTitle("我的收藏")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}

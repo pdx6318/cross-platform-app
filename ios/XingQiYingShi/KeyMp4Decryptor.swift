@@ -166,7 +166,7 @@ enum KeyMp4Decryptor {
         var outBytes = [UInt8](repeating: 0, count: inBytes.count)
         var outLen = 0
         let status: CCCryptorStatus = outBytes.withUnsafeMutableBytes { ob in
-            inBytes.withUnsafeMutableBytes { ibp in
+            inBytes.withUnsafeBytes { ibp in
                 keyBytes.withUnsafeBytes { kbp in
                     ivBytes.withUnsafeBytes { ivp in
                         var cryptor: CCCryptorRef? = nil

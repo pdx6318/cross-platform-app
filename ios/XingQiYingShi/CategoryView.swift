@@ -4,8 +4,8 @@ import SwiftUI
 // - 青少年模式开启时隐藏敏感栏目（对齐安卓客户端隐藏行为）
 // - 滑到列表末尾自动加载下一页
 struct CategoryView: View {
-    // 敏感栏目 type_id：6 福利 7 传媒 8 吃瓜 9 午夜 10 热舞 12 AI短剧 13 滴滴
-    private let sensitiveIDs: Set<Int> = [6, 7, 8, 9, 10, 12, 13]
+    // 敏感栏目 type_id：6 福利 7 传媒 8 吃瓜 9 午夜 10 热舞 12 AI短剧 13 滴滴 14 嗒嗒
+    private let sensitiveIDs: Set<Int> = [6, 7, 8, 9, 10, 12, 13, 14]
 
     @AppStorage("teenMode") private var teenMode = false
     @State private var types: [TypeItem] = []
@@ -17,7 +17,12 @@ struct CategoryView: View {
     @State private var error: String?
 
     private var visibleTypes: [TypeItem] {
-        teenMode ? types.filter { !sensitiveIDs.contains($0.typeId) } : types
+        var list = teenMode ? types.filter { !sensitiveIDs.contains($0.typeId) } : types
+        // 嗒嗒（type_id 14）不在 /types 下发，安卓为客户端本地补 tab——对齐
+        if !teenMode, !list.contains(where: { $0.typeId == 14 }) {
+            list.append(TypeItem(typeId: 14, typeName: "嗒嗒"))
+        }
+        return list
     }
 
     var body: some View {
@@ -137,7 +142,10 @@ struct VodGridList: View {
                     LazyVGrid(columns: cols, spacing: 12) {
                         ForEach(items.indices, id: \.self) { idx in
                             let it = items[idx]
-                            NavigationLink { DetailView(vodId: it.vodId, title: it.vodName ?? "") } label: {
+                            NavigationLink {
+                                DetailView(vodId: it.vodId, title: it.vodName ?? "",
+                                           listNext: idx + 1 < items.count ? Array(items[(idx + 1)...]) : [])
+                            } label: {
                                 VodCard(item: it, width: 105)
                             }
                             .buttonStyle(.plain)

@@ -197,7 +197,7 @@ final class HLSDownloader {
 
         let segRefs = lines.filter { !$0.hasPrefix("#") }
         let total = segRefs.count
-        guard total > 0 else { throw URLError(.cannotParseContent) }
+        guard total > 0 else { throw URLError(.badServerResponse) }
 
         // 建文件
         try? FileManager.default.removeItem(at: dest)
@@ -264,7 +264,7 @@ final class HLSDownloader {
             data.withUnsafeBytes { db -> CCCryptorStatus in
                 key.withUnsafeBytes { kb -> CCCryptorStatus in
                     iv.withUnsafeBytes { ib -> CCCryptorStatus in
-                        CCCrypt(CCOperation(kCCDecrypt), CCAlgorithm(kCCAlgAES128),
+                        CCCrypt(CCOperation(kCCDecrypt), CCAlgorithm(kCCAlgorithmAES128),
                                 CCOptions(kCCOptionPKCS7Padding),
                                 kb.baseAddress, key.count, ib.baseAddress,
                                 db.baseAddress, data.count,

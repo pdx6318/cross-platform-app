@@ -519,13 +519,25 @@ final class DownloadManager: ObservableObject {
                 }
                 defer { try? fh.close() }
                 var written: Int64 = 0
-                for try await chunk in bytes.chunks(ofCount: 262144) {
-                    try fh.write(contentsOf: Data(chunk))
-                    written += Int64(chunk.count)
-                    if total > 0 {
-                        let p = min(Double(written) / Double(total) * 0.9, 0.9)
-                        DispatchQueue.main.async { self.update(id) { $0.progress = p } }
+                var pending = Data()
+                for try await b in bytes {
+                    pending.append(b)
+                    if pending.count >= 262144 {
+                        try fh.write(contentsOf: pending)
+                        written += Int64(pending.count)
+                        if total > 0 {
+                            let p = min(Double(written) / Double(total) * 0.9, 0.9)
+                            DispatchQueue.main.async { self.update(id) { $0.progress = p } }
+                        }
+                        pending.removeAll(keepingCapacity: true)
                     }
+                }
+                if !pending.isEmpty {
+                    try fh.write(contentsOf: pending)
+                    written += Int64(pending.count)
+                }
+                if total > 0 {
+                    DispatchQueue.main.async { self.update(id) { $0.progress = 0.9 } }
                 }
                 // 解密
                 _ = try KeyMp4Decryptor.decryptIfNeeded(at: encFile, keyHex: keyHex, dest: dest,

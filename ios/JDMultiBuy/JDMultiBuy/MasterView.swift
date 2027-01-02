@@ -1,11 +1,12 @@
 import SwiftUI
 
-/// 主控页：主账号浏览器（人工下单）+ 成功检测联动 + 手动触发按钮
+/// 主控页：主账号浏览器（人工下单）+ 成功检测联动 + 登录引导 + 剪贴板自动下单
 struct MasterView: View {
     @EnvironmentObject var model: AppModel
     @State private var masterEngine: JDAccountEngine?
     @State private var eventPublisher = NotificationCenter.default
         .publisher(for: .masterOrderSuccess)
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         VStack(spacing: 0) {
@@ -28,6 +29,32 @@ struct MasterView: View {
         .onReceive(eventPublisher) { _ in
             model.onMasterOrderSuccess()
         }
+        .onChange(of: scenePhase) { phase in
+            // 仅前台监听剪贴板，后台停止省电
+            if phase == .active {
+                model.clipboard.start()
+            } else {
+                model.clipboard.stop()
+            }
+        }
+        // 剪贴板检测到京东商品链接
+        .alert("剪贴板检测到京东商品", isPresented: $model.clipboard.confirmSheet) {
+            Button("主账号自动下单") {
+                if let sku = model.clipboard.detectedSKU {
+                    model.masterAutoOrder(skuID: sku)
+                }
+            }
+            Button("仅设为默认商品") {
+                if let sku = model.clipboard.detectedSKU {
+                    var cfg = model.config
+                    cfg.skuID = sku
+                    model.updateConfig(cfg)
+                }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("SKU: \(model.clipboard.detectedSKU ?? "")\n确认后主账号将自动打开该商品并提交订单（跟随账号可用「手动跟随」一起下单）。")
+        }
     }
 
     private var statusBar: some View {
@@ -35,10 +62,17 @@ struct MasterView: View {
             HStack {
                 Image(systemName: model.lastEvent.contains("成功") ? "checkmark.seal" : "antenna.rtl")
                     .foregroundColor(.orange)
-                Text(model.lastEvent)
+                Text(masterEngine?.status == "待机" ? model.lastEvent : (masterEngine?.status ?? model.lastEvent))
                     .font(.footnote)
                     .lineLimit(2)
                 Spacer()
+                Button {
+                    masterEngine?.openLogin()
+                } label: {
+                    Label("登录", systemImage: "person.crop.circle.badge.plus")
+                        .font(.footnote.bold())
+                }
+                .buttonStyle(.bordered)
             }
             HStack {
                 ForEach(model.store.followers) { f in

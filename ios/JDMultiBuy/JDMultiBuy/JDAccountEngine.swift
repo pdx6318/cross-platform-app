@@ -41,21 +41,31 @@ final class JDAccountEngine: NSObject, ObservableObject, WKNavigationDelegate {
         webView?.load(URLRequest(url: url))
     }
 
-    // MARK: - 从账号：跟随下单流水线
-    func triggerOrder() {
-        guard !account.isMaster else { return }
-        guard let sku = URL(string: "https://item.m.jd.com/product/\(config.skuID).html") else { return }
+    // MARK: - 跟随下单流水线（主账号自动模式 / 从账号跟随共用）
+    func triggerOrder(skuID: String? = nil) {
+        let sku = skuID ?? config.skuID
+        guard !sku.isEmpty,
+              let url = URL(string: "https://item.m.jd.com/product/\(sku).html") else { return }
         ordered = false
         isFollowing = true
         status = "打开商品页..."
         onResult?(account, "开始")
-        makeWebView().load(URLRequest(url: sku))
+        makeWebView().load(URLRequest(url: url))
     }
 
-    // MARK: - 导航回调：主控检测 + 从账号注入
+    // MARK: - 导航回调：主控检测 + 自动下单注入
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         currentURL = webView.url
         let urlString = webView.url?.absoluteString.lowercased() ?? ""
+        let host = webView.url?.host ?? ""
+
+        // 主账号登录态提示：从登录页回到京东主站即视为已登录
+        if account.isMaster, host.contains("jd.com"),
+           !urlString.contains("passport"), !urlString.contains("plogin") {
+            if status == "请登录" || status == "待机" {
+                status = "已登录（若页面未显示账号请重新登录）"
+            }
+        }
 
         // 主账号：命中订单成功页 → 通知全局广播
         if account.isMaster,
@@ -66,8 +76,8 @@ final class JDAccountEngine: NSObject, ObservableObject, WKNavigationDelegate {
             return
         }
 
-        // 从账号流水线：商品页 → 立即下单；结算页 → 提交订单
-        guard !account.isMaster, isFollowing, !ordered else { return }
+        // 自动下单流水线：商品页 → 立即下单；结算页 → 提交订单
+        guard isFollowing, !ordered else { return }
 
         if urlString.contains("item.m.jd.com") {
             status = "点击立即下单..."

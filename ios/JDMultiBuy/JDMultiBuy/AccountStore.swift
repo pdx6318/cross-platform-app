@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import UIKit
 import WebKit
 
 // MARK: - 账号模型
@@ -105,9 +106,65 @@ final class AccountStore: ObservableObject {
     }
 }
 
+// MARK: - 剪贴板监听：changeCount 轮询（不读内容不触发系统粘贴弹窗）
+final class ClipboardWatcher: ObservableObject {
+    @Published var detectedSKU: String?
+    @Published var confirmSheet: Bool = false
+    @Published var enabled: Bool = true
+
+    private var lastChangeCount: Int
+    private var timer: Timer?
+
+    init() {
+        // 首次启动记住当前计数，避免把启动前剪贴板里的旧链接误报
+        lastChangeCount = UIPasteboard.general.changeCount
+    }
+
+    func start() {
+        guard timer == nil else { return }
+        timer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
+            self?.poll()
+        }
+    }
+
+    func stop() {
+        timer?.invalidate()
+        timer = nil
+    }
+
+    private func poll() {
+        guard enabled else { return }
+        let count = UIPasteboard.general.changeCount
+        guard count != lastChangeCount else { return }
+        lastChangeCount = count
+        // 仅在剪贴板变化时读取内容（此处会触发一次系统粘贴授权提示）
+        let text = UIPasteboard.general.string ?? ""
+        if let sku = Self.extractSKU(from: text) {
+            DispatchQueue.main.async { [weak self] in
+                self?.detectedSKU = sku
+                self?.confirmSheet = true
+            }
+        }
+    }
+
+    /// 从文本提取京东商品 SKU：item.jd.com/xxx.html 或 item.m.jd.com/product/xxx.html
+    static func extractSKU(from text: String) -> String? {
+        guard text.count < 4096 else { return nil }
+        let pattern = "(?:item\\.m\\.jd\\.com/product|item\\.jd\\.com)/(\\d{6,})\\.html"
+        guard let re = try? NSRegularExpression(pattern: pattern) else { return nil }
+        let range = NSRange(text.startIndex..., in: text)
+        if let m = re.firstMatch(in: text, range: range), m.numberOfRanges > 1,
+           let r = Range(m.range(at: 1), in: text) {
+            return String(text[r])
+        }
+        return nil
+    }
+}
+
 // MARK: - 全局模型：账号 + 引擎 + 联动广播
 final class AppModel: ObservableObject {
     let store = AccountStore()
+    let clipboard = ClipboardWatcher()
     @Published var config: OrderConfig
     @Published var lastEvent: String = "待机"
     @Published var followerResults: [UUID: String] = [:]
@@ -140,6 +197,23 @@ final class AppModel: ObservableObject {
         lastFireTime = now
         lastEvent = "主账号下单成功 → 触发 \(store.followers.count) 个跟随账号"
         fireFollowers()
+    }
+
+    /// 主账号自动下单指定 SKU（剪贴板检测确认后调用）
+    func masterAutoOrder(skuID: String) {
+        guard let master = store.master else {
+            lastEvent = "未找到主账号"
+            return
+        }
+        let engine = engine(for: master)
+        engine.onResult = { [weak self] _, msg in
+            DispatchQueue.main.async {
+                self?.lastEvent = "主账号自动下单: \(msg)"
+            }
+        }
+        lastEvent = "剪贴板商品 SKU \(skuID) → 主账号自动下单"
+        engine.triggerOrder(skuID: skuID)
+        // 询问语义之外：跟随账号不自动跟，用户可在主控页手动点「手动跟随」
     }
 
     /// 手动触发全部跟随账号下单

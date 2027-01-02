@@ -29,6 +29,8 @@ struct HomeView: View {
     @State private var showHistory = false
     @State private var showDownload = false
     @State private var selTab = 0          // 0 = 推荐，>=1 对应 cats[idx-1]
+    /// 栏目切换过渡方向：新内容从哪条边滑入（左滑看右边栏目 → 从右滑入）
+    @State private var tabEdge: Edge = .trailing
     @StateObject private var history = HistoryStore.shared
 
     // 分类 tab（/types 主分类，客户端补嗒嗒对齐安卓）
@@ -94,9 +96,14 @@ struct HomeView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                pageContent
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .simultaneousGesture(swipeTabGesture)
+                // ZStack 承载切换动画：新旧栏目内容在过渡期间重叠，滑入+淡出圆滑衔接（v0.3.9）
+                ZStack {
+                    pageContent
+                        .id(pageKey)
+                        .transition(pageTransition)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .simultaneousGesture(swipeTabGesture)
             }
         }
     }
@@ -112,10 +119,30 @@ struct HomeView: View {
                                 gridTypeId = tid
                                 gridActive = true
                             })
-                .id(tid)
         } else {
             recommendPage
         }
+    }
+
+    /// 栏目内容标识：推荐 / 分类（变化时触发滑入过渡，替代旧 .id(tid) 强制重建）
+    private var pageKey: String {
+        currentTypeId.map { "cat-\($0)" } ?? "recommend"
+    }
+
+    /// 栏目切换过渡：新页从目标方向滑入，旧页向相反方向滑出，均带淡入淡出
+    private var pageTransition: AnyTransition {
+        let outEdge: Edge = tabEdge == .trailing ? .leading : .trailing
+        return .asymmetric(
+            insertion: .move(edge: tabEdge).combined(with: .opacity),
+            removal: .move(edge: outEdge).combined(with: .opacity))
+    }
+
+    /// 统一的栏目切换入口：按切换方向设置过渡方向 + 动画改变 selTab
+    private func switchTab(to idx: Int, forward: Bool? = nil) {
+        guard idx != selTab else { return }
+        let dir: Int = forward ?? (idx > selTab ? 1 : -1)
+        tabEdge = dir > 0 ? .trailing : .leading
+        withAnimation(.easeInOut(duration: 0.28)) { selTab = idx }
     }
 
     private var currentTypeId: Int? {
@@ -131,9 +158,10 @@ struct HomeView: View {
                 let dy = v.translation.height
                 guard abs(dx) > 70, abs(dx) > abs(dy) * 1.6 else { return }
                 var next = selTab
-                if dx < 0 { next += 1 } else { next -= 1 }
+                let forward: Bool
+                if dx < 0 { next += 1; forward = true } else { next -= 1; forward = false }
                 if next >= 0 && next <= cats.count {
-                    selTab = next
+                    switchTab(to: next, forward: forward)
                 }
             }
     }
@@ -246,7 +274,7 @@ struct HomeView: View {
                     HStack(spacing: 18) {
                         ForEach(Array(tabNames.enumerated()), id: \.offset) { idx, name in
                             Button {
-                                selTab = idx
+                                switchTab(to: idx)
                             } label: {
                                 VStack(spacing: 3) {
                                     Text(name)

@@ -49,12 +49,18 @@ struct HistoryItem: Codable, Identifiable {
 final class HistoryStore: ObservableObject {
     static let shared = HistoryStore()
     private let key = "watchHistory"
+    private let dismissedKey = "watchHistoryHomeDismissed"
     @Published var items: [HistoryItem] = []
+    /// 首页继续观看卡上被 x 掉的影片：不再自动冒出来（不删历史记录，观看历史页仍可看）
+    @Published var homeDismissed: Set<Int> = []
 
     init() {
         if let data = UserDefaults.standard.data(forKey: key),
            let saved = try? JSONDecoder().decode([HistoryItem].self, from: data) {
             items = saved
+        }
+        if let d = UserDefaults.standard.array(forKey: dismissedKey) as? [Int] {
+            homeDismissed = Set(d)
         }
     }
 
@@ -70,7 +76,24 @@ final class HistoryStore: ObservableObject {
         items.removeAll { $0.vodId == vodId }
         items.insert(it, at: 0)
         if items.count > 100 { items = Array(items.prefix(100)) }
+        // 重新观看的片从「首页已关闭」里恢复，继续观看卡重新可见
+        if homeDismissed.contains(vodId) {
+            homeDismissed.remove(vodId)
+            UserDefaults.standard.set(Array(homeDismissed), forKey: dismissedKey)
+        }
         persist()
+    }
+
+    /// 首页继续观看候选：未点过 x 的最近 2 条（点 x 最多消 2 条就清干净，不会无限冒）
+    var continueCandidates: [HistoryItem] {
+        items.filter { !homeDismissed.contains($0.vodId) }.prefix(2).map { $0 }
+    }
+
+    /// 首页继续观看卡上点 x：仅从首页隐藏（不删历史），并持久化
+    func dismissFromHome(vodId: Int) {
+        homeDismissed.insert(vodId)
+        UserDefaults.standard.set(Array(homeDismissed), forKey: dismissedKey)
+        objectWillChange.send()
     }
 
     /// 续播进入时补回原进度，避免 record 置顶历史把进度清零

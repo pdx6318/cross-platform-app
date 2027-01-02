@@ -147,9 +147,14 @@ final class ClipboardWatcher: ObservableObject {
         }
     }
 
-    /// 从文本提取京东商品 SKU：item.jd.com/xxx.html 或 item.m.jd.com/product/xxx.html
+    /// 从文本提取京东商品 SKU：纯数字 SKU、item.jd.com/xxx.html 或 item.m.jd.com/product/xxx.html
     static func extractSKU(from text: String) -> String? {
         guard text.count < 4096 else { return nil }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // 纯数字直接视为 SKU
+        if trimmed.count >= 6, trimmed.count <= 15, trimmed.allSatisfy(\.isNumber) {
+            return trimmed
+        }
         let pattern = "(?:item\\.m\\.jd\\.com/product|item\\.jd\\.com)/(\\d{6,})\\.html"
         guard let re = try? NSRegularExpression(pattern: pattern) else { return nil }
         let range = NSRange(text.startIndex..., in: text)

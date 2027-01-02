@@ -8,6 +8,7 @@ struct MasterView: View {
     @State private var inputText: String = ""
     @State private var showLogin: Bool = false
     @State private var showClipboardAlert: Bool = false
+    @State private var copied: Bool = false
     @State private var masterEngine: JDAccountEngine?
     @State private var eventPublisher = NotificationCenter.default
         .publisher(for: .masterOrderSuccess)
@@ -120,11 +121,35 @@ struct MasterView: View {
                 }
             }
 
-            // 状态区
+            // 状态与诊断日志区
             Section("状态") {
                 Text(model.lastEvent)
                     .font(.footnote)
                     .foregroundColor(.secondary)
+            }
+
+            Section {
+                ForEach(model.logs.prefix(15), id: \.self) { line in
+                    Text(line)
+                        .font(.system(size: 11, weight: .regular, design: .monospaced))
+                        .foregroundColor(.secondary)
+                        .lineLimit(3)
+                }
+                if model.logs.isEmpty {
+                    Text("暂无日志。下单过程中的每一步（登录预检/页面按钮/接口返回）都会记录在这里，失败时点「复制全部日志」发给开发者即可精确定位。")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                }
+                Button {
+                    UIPasteboard.general.string = model.logs.joined(separator: "\n")
+                    copied = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
+                } label: {
+                    Label(copied ? "已复制" : "复制全部日志", systemImage: copied ? "checkmark" : "doc.on.doc")
+                        .font(.footnote)
+                }
+            } header: {
+                Text("诊断日志（最近 15 条 / 共 \(model.logs.count) 条）")
             }
 
             Section {

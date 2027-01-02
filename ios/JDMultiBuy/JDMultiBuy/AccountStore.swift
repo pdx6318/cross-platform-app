@@ -173,13 +173,14 @@ final class ClipboardWatcher: ObservableObject {
     }
 }
 
-// MARK: - 全局模型：账号 + 引擎 + 联动广播
+// MARK: - 全局模型：账号 + 引擎 + 联动广播 + 诊断日志
 final class AppModel: ObservableObject {
     let store = AccountStore()
     let clipboard = ClipboardWatcher()
     @Published var config: OrderConfig
     @Published var lastEvent: String = "待机"
     @Published var followerResults: [UUID: String] = [:]
+    @Published var logs: [String] = []            // 诊断日志（带时间戳，最新在上，最多 120 条）
 
     private var engines: [UUID: JDAccountEngine] = [:]
     private var apiClients: [OrderAPIClient] = []
@@ -188,6 +189,17 @@ final class AppModel: ObservableObject {
 
     init() {
         config = OrderConfig.load()
+    }
+
+    /// 追加一条诊断日志（线程安全，主线程刷 UI）
+    func log(_ message: String) {
+        let fmt = DateFormatter()
+        fmt.dateFormat = "HH:mm:ss"
+        let line = "\(fmt.string(from: Date())) \(message)"
+        DispatchQueue.main.async { [weak self] in
+            self?.logs.insert(line, at: 0)
+            if self!.logs.count > 120 { self?.logs.removeLast(self!.logs.count - 120) }
+        }
     }
 
     func engine(for account: Account) -> JDAccountEngine {
@@ -224,15 +236,39 @@ final class AppModel: ObservableObject {
         lastEvent = "已手动停止全部下单"
     }
 
-    /// 发起一次完整下单活动：主账号 + 全部跟随账号按配置循环提交
+    /// 发起一次完整下单活动（先做登录态预检，再启动）
     func startCampaign(skuID: String, allowAPIFallback: Bool = true) {
         var cfg = config
         cfg.skuID = skuID
         updateConfig(cfg)   // 同步所有引擎配置
         followerResults = [:]
-        lastEvent = "开始下单 SKU \(skuID)：每单 \(cfg.quantity) 件 × \(cfg.targetOrders) 单（\(cfg.useAPIMode ? "API直连" : "页面模拟")）"
+        log("===== 开始下单 SKU \(skuID) ×\(cfg.quantity)件 ×\(cfg.targetOrders)单（\(cfg.useAPIMode ? "API" : "页面")）=====")
 
-        if cfg.useAPIMode {
+        guard let master = store.master else {
+            lastEvent = "未找到主账号"
+            return
+        }
+        // 登录态预检：pt_key 缺失则 API/页面两种模式都必然失败，直接拦截
+        AccountDataStores.store(for: master).httpCookieStore.getAllCookies { [weak self] cookies in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                let names = Set(cookies.map(\.name))
+                if !names.contains("pt_key") {
+                    self.lastEvent = "❌ 主账号未登录或登录态已失效（无 pt_key），请先点「登录」重新登录"
+                    self.log("预检失败: cookies=\(names.sorted().joined(separator: ","))")
+                    return
+                }
+                self.log("登录态预检通过（pt_key 存在）")
+                self.launchCampaign(skuID: skuID, allowAPIFallback: allowAPIFallback)
+            }
+        }
+    }
+
+    /// 预检通过后真正启动（主账号 + 全部跟随账号按配置循环提交）
+    private func launchCampaign(skuID: String, allowAPIFallback: Bool) {
+        lastEvent = "开始下单 SKU \(skuID)：每单 \(config.quantity) 件 × \(config.targetOrders) 单（\(config.useAPIMode ? "API直连" : "页面模拟")）"
+
+        if config.useAPIMode {
             startAPICampaign(skuID: skuID, fallback: allowAPIFallback)
             return
         }
@@ -247,6 +283,7 @@ final class AppModel: ObservableObject {
                     } else {
                         self?.followerResults[acc.id] = msg
                     }
+                    self?.log("[\(acc.name)] \(msg)")
                 }
             }
             engine.triggerOrder(skuID: skuID)
@@ -265,6 +302,9 @@ final class AppModel: ObservableObject {
                     let client = OrderAPIClient(account: account, cookies: cookies)
                     self.apiClients.append(client)
                     let isMaster = account.isMaster
+                    client.onProgress = { [weak self] msg in
+                        self?.log("[API:\(account.name)] \(msg)")
+                    }
                     client.run(sku: skuID,
                                quantity: self.config.quantity,
                                orders: self.config.targetOrders,
@@ -273,12 +313,14 @@ final class AppModel: ObservableObject {
                                    DispatchQueue.main.async {
                                        if isMaster { self.lastEvent = "主账号: \(msg)" }
                                        else { self.followerResults[account.id] = msg }
+                                       self.log("[API:\(account.name)] \(msg)")
                                    }
                                },
                                finished: { ok, msg in
                                    DispatchQueue.main.async {
                                        if isMaster { self.lastEvent = "主账号: \(msg)" }
                                        else { self.followerResults[account.id] = msg }
+                                       self.log("[API:\(account.name)] 结果(\(ok ? "成功" : "失败")): \(msg)")
                                        if !ok && fallback {
                                            // API 失败自动回退页面模拟（不再二次回退）
                                            self.lastEvent += " → 自动切换页面模拟模式"

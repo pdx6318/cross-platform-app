@@ -21,6 +21,7 @@ final class JDAccountEngine: NSObject, ObservableObject, WKNavigationDelegate {
     private var stopRequested = false    // 用户停止标志
     private var activeSKU: String = ""
     private var pendingQty = 1           // 本轮结算页待注入数量
+    private var pcFallbackTried = false  // m 站失败后是否已切 PC 站重试
     private var userInfoFetcher: UserInfoFetcher?
 
     init(account: Account, config: OrderConfig) {
@@ -67,6 +68,7 @@ final class JDAccountEngine: NSObject, ObservableObject, WKNavigationDelegate {
         stopRequested = false
         ordered = false
         isFollowing = true
+        pcFallbackTried = false
         activeSKU = sku
         pendingQty = config.quantity
         completedOrders = 0
@@ -101,6 +103,8 @@ final class JDAccountEngine: NSObject, ObservableObject, WKNavigationDelegate {
             isFollowing = false
             status = "✅ 全部 \(completedOrders) 单提交完成"
             onResult?(account, status)
+            // 收尾：恢复默认 UA（PC 兜底时改过）
+            webView?.customUserAgent = nil
             // 仅提交模式：离开收银台
             if !config.autoOpenCashier {
                 webView?.load(URLRequest(url: URL(string: "https://www.jd.com")!))
@@ -143,9 +147,18 @@ final class JDAccountEngine: NSObject, ObservableObject, WKNavigationDelegate {
 
         guard isFollowing, !ordered else { return }
 
+        // 登录页跳转检测：流水线中被带到登录页说明该账号登录态失效（此前会无声卡死）
+        if urlString.contains("passport") || urlString.contains("plogin") || urlString.contains("/login") {
+            isFollowing = false
+            status = "❌ 该账号未登录或登录态失效，请先登录"
+            onResult?(account, "被跳转到登录页: \(urlString.prefix(100)) → 请先登录该账号")
+            return
+        }
+
         // 商品页：库存/开抢检测 → 点击立即下单
         if urlString.contains("item.m.jd.com") || urlString.contains("item.jd.com") {
             status = "检查库存并点击立即下单..."
+            let onMobile = urlString.contains("item.m.jd.com")
             webView.evaluateJavaScript(Self.orderAndStockScript) { [weak self] result, _ in
                 guard let self else { return }
                 let reply = (result as? String) ?? "not-found"
@@ -155,10 +168,25 @@ final class JDAccountEngine: NSObject, ObservableObject, WKNavigationDelegate {
                     self.onResult?(self.account, self.status)
                 } else if reply == "clicked" {
                     self.status = "已点击立即下单，等待结算页..."
+                } else if onMobile && !self.pcFallbackTried {
+                    // m 站找不到按钮 → 切 PC 站页面重试（PC 页面结构稳定：#InitCartUrl → trade.jd.com）
+                    self.pcFallbackTried = true
+                    self.status = "m站未找到下单按钮，切换 PC 站重试..."
+                    self.onResult?(self.account, "m站按钮未命中，切 PC 站 item.jd.com 重试")
+                    let wv = self.makeWebView()
+                    wv.customUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+                    if let pcURL = URL(string: "https://item.jd.com/\(self.activeSKU).html") {
+                        wv.load(URLRequest(url: pcURL))
+                    }
                 } else {
-                    self.isFollowing = false
-                    self.status = "❌ 未找到下单按钮（可能无货或页面改版）"
-                    self.onResult?(self.account, self.status)
+                    // 彻底失败：dump 页面诊断信息（URL/标题/可见按钮文本）
+                    webView.evaluateJavaScript(Self.dumpButtonsScript) { info, _ in
+                        let diag = (info as? String) ?? ""
+                        self.isFollowing = false
+                        self.status = "❌ 未找到下单按钮（诊断已写入日志）"
+                        self.onResult?(self.account,
+                                       "按钮未命中 | URL: \(urlString.prefix(110)) | 页面: \(diag.prefix(320))")
+                    }
                 }
             }
         }
@@ -194,10 +222,12 @@ final class JDAccountEngine: NSObject, ObservableObject, WKNavigationDelegate {
                     guard let self, self.isFollowing, !self.stopRequested else { return }
                     webView.evaluateJavaScript(Self.submitScript) { [weak self] r2, _ in
                         guard let self else { return }
-                        if (r2 as? String) != "submitted" {
+                        let reply2 = (r2 as? String) ?? "unknown"
+                        if reply2 != "submitted" {
                             self.isFollowing = false
-                            self.status = "❌ 未找到提交按钮，请手动接管"
-                            self.onResult?(self.account, self.status)
+                            self.status = "❌ 未找到提交按钮（诊断已写入日志）"
+                            self.onResult?(self.account,
+                                           "提交按钮未命中 | URL: \(webView.url?.absoluteString.prefix(110) ?? "") | 候选: \(reply2.prefix(200))")
                         }
                     }
                 }
@@ -302,30 +332,52 @@ final class JDAccountEngine: NSObject, ObservableObject, WKNavigationDelegate {
     })();
     """
 
-    // 结算页「提交订单」
+    // 结算页「提交订单」（Promise 异步轮询，等待真实点击结果）
     static let submitScript = """
     (function(){
-      var sels = ['#order-submit','.submit-btn','.checkout-submit','#submitOrder','a[onclick*="submitOrder"]'];
-      var attempt = 0;
-      function find(){
-        for (var i=0;i<sels.length;i++){
-          var b = document.querySelector(sels[i]);
-          if (b && b.offsetParent !== null) return b;
+      return new Promise(function(resolve){
+        var sels = ['#order-submit','.submit-btn','.checkout-submit','#submitOrder','a[onclick*="submitOrder"]','[class*="submit"]'];
+        var attempt = 0;
+        function find(){
+          for (var i=0;i<sels.length;i++){
+            var b = document.querySelector(sels[i]);
+            if (b && b.offsetParent !== null) return b;
+          }
+          var els = document.querySelectorAll('a,div,button,span');
+          for (var j=0;j<els.length;j++){
+            var t = els[j].textContent || '';
+            if (t.indexOf('提交订单')>-1 && t.length < 12) return els[j];
+          }
+          return null;
         }
-        var els = document.querySelectorAll('a,div,button,span');
-        for (var j=0;j<els.length;j++){
-          var t = els[j].textContent || '';
-          if (t.indexOf('提交订单')>-1 && t.length < 12) return els[j];
+        function tick(){
+          var b = find();
+          if (b){ b.click(); resolve('submitted'); return; }
+          if (++attempt < 15) { setTimeout(tick, 300); return; }
+          var out = [];
+          var els = document.querySelectorAll('a,button');
+          for (var k=0;k<els.length && out.length<8;k++){
+            var t = (els[k].textContent||'').trim();
+            if (t.length>0 && t.length<15) out.push(t);
+          }
+          resolve('not-found|' + out.join(','));
         }
-        return null;
+        tick();
+      });
+    })();
+    """
+
+    // 诊断脚本：页面标题 + 可见可点元素文本（写入日志帮助定位页面改版/无货/未登录页）
+    static let dumpButtonsScript = """
+    (function(){
+      var out = [];
+      var els = document.querySelectorAll('a,button,[role="button"]');
+      for (var i=0;i<els.length && out.length<15;i++){
+        var e = els[i];
+        var t = (e.textContent||'').trim().replace(/\\s+/g,' ');
+        if (t.length>0 && t.length<20 && e.offsetParent!==null) out.push(t);
       }
-      function tick(){
-        var b = find();
-        if (b){ b.click(); return 'submitted'; }
-        if (++attempt < 15) setTimeout(tick, 300);
-        return 'not-found';
-      }
-      return tick();
+      return (document.title||'-') + ' | ' + out.join(',');
     })();
     """
 }

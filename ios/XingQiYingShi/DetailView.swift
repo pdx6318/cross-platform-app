@@ -110,11 +110,13 @@ struct DetailView: View {
     var body: some View {
         Group {
             if let d = detail {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        playerArea(d)
+                // 播放器固定在页面顶部不随滚动（对齐红果）：下滑看简介/选集时画面持续可见
+                VStack(spacing: 0) {
+                    playerArea(d)
 
-                        // 海报 + 信息（安卓版样式）
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 12) {
+                            // 海报 + 信息（安卓版样式）
                         HStack(alignment: .top, spacing: 12) {
                             PosterImage(urlString: d.vodPic, placeholderText: showTitle)
                                 .frame(width: 110, height: 154)
@@ -159,9 +161,11 @@ struct DetailView: View {
                                 .onTapGesture { expandIntro.toggle() }
                         }
 
-                        sourceBlock
+                            sourceBlock
+                        }
+                        .padding(.top, 12)
+                        .padding(.bottom)
                     }
-                    .padding(.bottom)
                 }
             } else if let e = error {
                 VStack(spacing: 12) {

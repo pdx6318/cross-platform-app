@@ -548,6 +548,29 @@ struct DetailView: View {
             return
         }
         resolving = true
+        // 后台正在预取的就是这一集：等它完成直接复用，避免同一集重复解析下载（v0.3.7）
+        if prefetchKey == ep.id, prefetchTask != nil {
+            updateStatus("正在缓冲下一集…")
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let waitStart = Date()
+                while !Task.isCancelled, self.prefetchTask != nil,
+                      Date().timeIntervalSince(waitStart) < 120 {
+                    try? await Task.sleep(nanoseconds: 200_000_000)
+                    if let hit = self.prefetched[ep.id], hit.lineIdx == startIdx {
+                        self.prefetched.removeValue(forKey: ep.id)
+                        self.resolving = false
+                        self.updateStatus(nil)
+                        self.applyPlayed(ep: ep, pos: pos, media: hit.media, okIdx: hit.lineIdx)
+                        return
+                    }
+                }
+                // 预取结束但没缓存成功（失败/换线路）：回到正常解析流程
+                self.resolving = false
+                self.play(ep)
+            }
+            return
+        }
         updateStatus("正在解析线路…")
         Task { @MainActor in
             defer {
@@ -596,18 +619,31 @@ struct DetailView: View {
         }
     }
 
-    /// 播到一半时后台预取并缓存解密下一集（不弹提示、不改当前线路、不打断当前播放）
+    /// 播到 1/4 就后台预取并缓存解密下一集，预取完自动续取下下集（连续预缓存，对齐红果）；
+    /// 不弹提示、不改当前线路、不打断当前播放。缓存上限 2 集，超出时清掉最早缓的
     private func maybePrefetchNext(progress: Double) {
-        guard progress >= 0.5, !resolving, prefetchTask == nil,
+        guard progress >= 0.25, !resolving, prefetchTask == nil,
               selSource >= 0, selSource < sources.count,
               let eps = sources[selSource].episodes, eps.count > 1 else { return }
         var pos = currentEpPos
         if pos < 0 || pos >= eps.count {
             pos = currentEp.flatMap { ce in eps.firstIndex(where: { $0.id == ce.id }) } ?? -1
         }
-        guard pos >= 0, pos + 1 < eps.count else { return }
-        let next = eps[pos + 1]
+        guard pos >= 0 else { return }
+        // 预取目标：下一集；若下一集已缓存则尝试下下集（连续预缓存）
+        var target = pos + 1
+        if target >= eps.count { return }
+        if prefetched[eps[target].id] != nil {
+            target += 1
+            guard target < eps.count, eps[target].url != nil else { return }
+        }
+        let next = eps[target]
         guard next.url != nil, prefetched[next.id] == nil, prefetchKey != next.id else { return }
+        // 缓存上限 2 集：清掉早已播过/位置靠前的旧缓存，控制磁盘与内存
+        if prefetched.count >= 2 {
+            let keep = Set([eps[pos].id, eps[pos + 1].id, next.id])
+            for k in prefetched.keys where !keep.contains(k) { prefetched.removeValue(forKey: k) }
+        }
         prefetchKey = next.id
         let wantVod = vid
         let lineIdx = selSource

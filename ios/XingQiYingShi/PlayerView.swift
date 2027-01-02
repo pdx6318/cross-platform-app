@@ -18,6 +18,17 @@ enum OrientationLock {
             scene.keyWindow?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
         }
     }
+
+    /// 横屏视频进全屏直接转到横屏（退出全屏时由 set(allowLandscape: false) 恢复竖屏）
+    static func forceLandscape() {
+        OrientationState.shared.allowLandscape = true
+        guard let scene = UIApplication.shared.connectedScenes
+            .compactMap({ $0 as? UIWindowScene }).first else { return }
+        if #available(iOS 16.0, *) {
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscape))
+            scene.keyWindow?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+        }
+    }
 }
 
 // 全局播放器注册表：页面退出时强制暂停所有存活播放器
@@ -109,6 +120,7 @@ struct SpeedOverlay: View {
 final class InlinePlayerVC: AVPlayerViewController, UIGestureRecognizerDelegate {
     weak var session: PlaySession?
     private var speedPress: UILongPressGestureRecognizer?
+    private var epSwipe: UIPanGestureRecognizer?
     private var originalRate: Float?
     private var pressStart: CGPoint = .zero
     /// 锁定态已下滑到退出阈值，等待松手后才真正恢复原速
@@ -174,8 +186,41 @@ final class InlinePlayerVC: AVPlayerViewController, UIGestureRecognizerDelegate 
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
-        // 与系统的点按显示控制条等手势并存，不影响原有操作
+        // 切集滑动与长按倍速互斥；与系统的点按显示控制条等手势并存
+        if (gestureRecognizer === epSwipe && otherGestureRecognizer === speedPress)
+            || (gestureRecognizer === speedPress && otherGestureRecognizer === epSwipe) {
+            return false
+        }
         return true
+    }
+
+    /// 快速竖滑才进入切集；长按倍速进行中（含锁定态）滑动手势不抢
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard gestureRecognizer === epSwipe else { return true }
+        if session?.speedState != .none { return false }
+        if let p = gestureRecognizer as? UIPanGestureRecognizer {
+            let v = p.velocity(in: view)
+            return abs(v.y) > abs(v.x) * 1.2
+        }
+        return true
+    }
+
+    // MARK: - 全屏竖滑切集（对齐红果）：上滑下一集、下滑上一集
+    func setupEpisodeSwipe() {
+        guard epSwipe == nil else { return }
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(handleEpisodeSwipe(_:)))
+        pan.delegate = self
+        view.addGestureRecognizer(pan)
+        epSwipe = pan
+    }
+
+    @objc private func handleEpisodeSwipe(_ g: UIPanGestureRecognizer) {
+        guard g.state == .ended else { return }
+        let t = g.translation(in: view)
+        let v = g.velocity(in: view)
+        // 竖向快速滑动 ≥50pt 且竖向占优、速度足够才判为切集；横向滑动留给系统返回等手势
+        guard abs(t.y) >= 50, abs(t.y) > abs(t.x) * 1.2, abs(v.y) > 150 else { return }
+        session?.onSwipeEpisode?(t.y < 0 ? 1 : -1)
     }
 
     @objc private func handleSpeedPress(_ g: UILongPressGestureRecognizer) {
@@ -279,6 +324,8 @@ struct PlayerView: UIViewControllerRepresentable {
     var onProgress: ((Double) -> Void)? = nil
     /// 每秒上报 (当前秒数, 总时长)，用于「继续观看」记住播放进度
     var onTime: ((Double, Double) -> Void)? = nil
+    /// 全屏时启用竖滑切集（上滑下一集/下滑上一集）；内嵌小窗不启用
+    var allowEpisodeSwipe = false
 
     final class Coord {
         var lastPaused = false
@@ -427,8 +474,9 @@ struct PlayerView: UIViewControllerRepresentable {
         }
         let isResume = (session?.pendingSeek ?? 0) > 1
         applyPendingSeek(session: session, player: player)
-        if !isResume, !context.coordinator.lastPaused { player.playImmediately(atRate: 1.0) }
+        if !isResume, !context.coordinator.lastPaused { player.playImmediately(atRate: session?.speedLocked == true ? 2.0 : 1.0) }
         vc.hideFullScreenControls()
+        if allowEpisodeSwipe { vc.setupEpisodeSwipe() }
         return vc
     }
 
@@ -456,7 +504,7 @@ struct PlayerView: UIViewControllerRepresentable {
                 p.replaceCurrentItem(with: newItem)
                 let isResume = (session?.pendingSeek ?? 0) > 1
                 applyPendingSeek(session: session, player: p)
-                if !isResume { p.playImmediately(atRate: 1.0) }
+                if !isResume { p.playImmediately(atRate: session?.speedLocked == true ? 2.0 : 1.0) }
             }
             return
         }
@@ -508,7 +556,8 @@ struct FullScreenPlayer: View {
                 PlayerView(url: m.url, headers: m.headers, session: session, active: true,
                            onEnded: { session.onEnded?($0) },
                            onProgress: { session.onProgress?($0) },
-                           onTime: { session.onTime?($0, $1) })
+                           onTime: { session.onTime?($0, $1) },
+                           allowEpisodeSwipe: true)
                     .ignoresSafeArea()
             }
 
@@ -568,10 +617,31 @@ struct FullScreenPlayer: View {
             if UserDefaults.standard.object(forKey: "screenFlip") == nil
                 || UserDefaults.standard.bool(forKey: "screenFlip") {
                 OrientationLock.set(allowLandscape: true)
+                // 横屏视频（宽>高）进全屏直接横向；刚打开时尺寸可能未就绪，1 秒后补查一次
+                if videoIsLandscape { OrientationLock.forceLandscape() }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                    if videoIsLandscape { OrientationLock.forceLandscape() }
+                }
+            }
+        }
+        // 全屏里自动衔接/竖滑切集后若换成横屏片源，同样直接转横屏
+        .onChange(of: session.seq) { _ in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                if UserDefaults.standard.object(forKey: "screenFlip") == nil
+                    || UserDefaults.standard.bool(forKey: "screenFlip") {
+                    if videoIsLandscape { OrientationLock.forceLandscape() }
+                }
             }
         }
         .onDisappear {
             OrientationLock.set(allowLandscape: false)
         }
+    }
+
+    /// 当前视频是否为横屏（宽>高；尺寸未就绪返回 false）
+    private var videoIsLandscape: Bool {
+        guard let item = session.player?.currentItem else { return false }
+        let s = item.presentationSize
+        return s.width > 0 && s.height > 0 && s.width > s.height
     }
 }

@@ -38,6 +38,29 @@ struct OrderConfig: Codable {
     }
 }
 
+// MARK: - 账号数据存储（iOS 17+ 按账号隔离持久化；iOS 15/16 回退共享会话）
+enum AccountDataStores {
+    static let isolatedAvailable: Bool = {
+        if #available(iOS 17.0, *) { return true }
+        return false
+    }()
+
+    static func store(for account: Account) -> WKWebsiteDataStore {
+        if #available(iOS 17.0, *) {
+            return WKWebsiteDataStore(forIdentifier: account.id)
+        }
+        return .default()
+    }
+
+    static func removeData(for account: Account) {
+        if #available(iOS 17.0, *) {
+            let store = WKWebsiteDataStore(forIdentifier: account.id)
+            store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(),
+                             modifiedSince: Date.distantPast) {}
+        }
+    }
+}
+
 // MARK: - 账号仓库（持久化）
 final class AccountStore: ObservableObject {
     @Published var accounts: [Account] {
@@ -78,9 +101,7 @@ final class AccountStore: ObservableObject {
         guard !account.isMaster else { return }
         accounts.removeAll { $0.id == account.id }
         // 清除该账号的持久化 Cookie 数据
-        let store = WKWebsiteDataStore(forIdentifier: account.id)
-        store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(),
-                         modifiedSince: Date.distantPast) {}
+        AccountDataStores.removeData(for: account)
     }
 }
 

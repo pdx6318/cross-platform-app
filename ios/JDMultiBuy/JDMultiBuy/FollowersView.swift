@@ -51,7 +51,7 @@ struct FollowersView: View {
                     Label("全部跟随下单", systemImage: "bolt.horizontal.circle")
                 }
             } footer: {
-                Text("每个账号会话独立隔离。新账号先点「登录」完成京东登录，Cookie 自动持久化，之后跟单无需再登录。")
+                Text("每个账号会话独立隔离。新账号先点「登录」完成京东登录，Cookie 自动持久化，之后跟单无需再登录。" + (AccountDataStores.isolatedAvailable ? "" : " 注意：iOS 17 以下系统暂不支持多账号隔离，将共用同一登录态，建议升级系统或减少跟随账号。"))
             }
         }
         .navigationTitle("跟随账号")

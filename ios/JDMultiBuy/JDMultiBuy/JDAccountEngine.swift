@@ -22,11 +22,11 @@ final class JDAccountEngine: NSObject, ObservableObject, WKNavigationDelegate {
         super.init()
     }
 
-    // MARK: - WebView 创建（iOS 14+ 按标识符持久化，每账号独立 Cookie）
+    // MARK: - WebView 创建（iOS 17+ 按标识符持久化，每账号独立 Cookie；旧系统回退共享会话）
     func makeWebView() -> WKWebView {
         if let wv = webView { return wv }
         let cfg = WKWebViewConfiguration()
-        cfg.websiteDataStore = WKWebsiteDataStore(forIdentifier: account.id)
+        cfg.websiteDataStore = AccountDataStores.store(for: account)
         let wv = WKWebView(frame: .zero, configuration: cfg)
         wv.navigationDelegate = self
         wv.allowsBackForwardNavigationGestures = true

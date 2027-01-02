@@ -274,31 +274,35 @@ final class AppModel: ObservableObject {
         }
 
         let accountsToRun = [store.master].compactMap { $0 } + store.followers
-        for account in accountsToRun {
-            let engine = engine(for: account)
-            engine.onResult = { [weak self] acc, msg in
-                DispatchQueue.main.async {
-                    if acc.isMaster {
-                        self?.lastEvent = "主账号: \(msg)"
-                    } else {
-                        self?.followerResults[acc.id] = msg
+        // 错峰启动：多账号同时请求同一商品页极易触发京东风控关联拦截（risk_handler）
+        for (idx, account) in accountsToRun.enumerated() {
+            let delay = Double(idx) * 1.5
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self else { return }
+                let engine = self.engine(for: account)
+                engine.onResult = { [weak self] acc, msg in
+                    DispatchQueue.main.async {
+                        if acc.isMaster {
+                            self?.lastEvent = "主账号: \(msg)"
+                        } else {
+                            self?.followerResults[acc.id] = msg
+                        }
+                        self?.log("[\(acc.name)] \(msg)")
                     }
-                    self?.log("[\(acc.name)] \(msg)")
                 }
+                engine.triggerOrder(skuID: skuID)
             }
-            engine.triggerOrder(skuID: skuID)
         }
     }
 
-    /// API 直连模式：同步每账号 Cookie 到 URLSession 直调京东下单接口
+    /// API 直连模式：同步每账号 Cookie 到 URLSession 直调京东下单接口（账号间错峰 1.5s）
     private func startAPICampaign(skuID: String, fallback: Bool) {
         let accountsToRun = [store.master].compactMap { $0 } + store.followers
-        let group = DispatchGroup()
-        for account in accountsToRun {
-            group.enter()
+        for (idx, account) in accountsToRun.enumerated() {
+            let delay = Double(idx) * 1.5
             AccountDataStores.store(for: account).httpCookieStore.getAllCookies { [weak self] cookies in
-                guard let self else { return }
-                DispatchQueue.main.async {
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                    guard let self else { return }
                     let client = OrderAPIClient(account: account, cookies: cookies)
                     self.apiClients.append(client)
                     let isMaster = account.isMaster
@@ -328,11 +332,9 @@ final class AppModel: ObservableObject {
                                        }
                                    }
                                })
-                    group.leave()
                 }
             }
         }
-        group.notify(queue: .main) {}
     }
 
     /// 主账号自动下单指定 SKU（剪贴板/输入框确认后调用；短链先解析再进来）

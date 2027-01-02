@@ -9,6 +9,7 @@ struct MasterView: View {
     @State private var showLogin: Bool = false
     @State private var showClipboardAlert: Bool = false
     @State private var copied: Bool = false
+    @State private var verifyAccount: Account?      // 待人工过风控验证的账号
     @State private var masterEngine: JDAccountEngine?
     @State private var eventPublisher = NotificationCenter.default
         .publisher(for: .masterOrderSuccess)
@@ -30,6 +31,10 @@ struct MasterView: View {
                         }
                     }
                     Spacer()
+                    if (masterEngine?.status ?? "").contains("验证") {
+                        Button("验证") { verifyAccount = model.store.master }
+                            .buttonStyle(.borderedProminent)
+                    }
                     Button {
                         masterEngine?.openLogin()
                         showLogin = true
@@ -119,6 +124,18 @@ struct MasterView: View {
                             .cornerRadius(6)
                     }
                 }
+                // 触发风控验证的账号：逐个打开过滑块，过验后自动继续下单
+                let needVerify = model.store.followers.filter {
+                    model.engine(for: $0).status.contains("验证")
+                }
+                ForEach(needVerify) { acc in
+                    Button {
+                        verifyAccount = acc
+                    } label: {
+                        Label("去验证：\(acc.name)（滑块验证后自动继续）", systemImage: "hand.draw")
+                            .font(.footnote)
+                    }
+                }
             }
 
             // 状态与诊断日志区
@@ -153,7 +170,7 @@ struct MasterView: View {
             }
 
             Section {
-                Text("· 下单使用账号默认收货地址；结算页会尝试注入数量，若京东 H5 不支持则按 1 件提交。\n· 「仅提交不付款」：订单生成后立即离开收银台，之后去京东 App 付款。\n· 「提交后停留收银台」：提交后页面停在收银台，点上方「登录」弹窗即可看到并人工输入支付密码（App 不存储、不代输支付密码）。\n· 无库存/未开抢/需预约的商品会自动提示并停止。")
+                Text("· 下单使用账号默认收货地址；结算页会尝试注入数量，若京东 H5 不支持则按 1 件提交。\n· 同设备多账号并发容易触发京东风控验证（risk_handler 页面）：出现「验证」按钮时逐个打开完成滑块，过验后自动继续下单；账号已错峰 1.5 秒启动降低风控概率。\n· 「仅提交不付款」：订单生成后立即离开收银台，之后去京东 App 付款。\n· 「提交后停留收银台」：点「登录」弹窗即可看到收银台并人工输入支付密码（App 不存储、不代输支付密码）。\n· 无库存/未开抢/需预约的商品会自动提示并停止。")
                     .font(.caption2)
                     .foregroundColor(.secondary)
             }
@@ -186,6 +203,18 @@ struct MasterView: View {
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
                             Button("完成") { showLogin = false }
+                        }
+                    }
+            }
+        }
+        .sheet(item: $verifyAccount) { acc in
+            NavigationView {
+                WebViewBox(engine: model.engine(for: acc), autoLogin: false)
+                    .navigationTitle("\(acc.name) 风控验证")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("完成") { verifyAccount = nil }
                         }
                     }
             }

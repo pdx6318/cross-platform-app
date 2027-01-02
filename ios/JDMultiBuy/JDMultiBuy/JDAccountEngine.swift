@@ -147,6 +147,14 @@ final class JDAccountEngine: NSObject, ObservableObject, WKNavigationDelegate {
 
         guard isFollowing, !ordered else { return }
 
+        // 京东风控验证页（cfe.m.jd.com/risk_handler，标题"京东验证"）：
+        // 不终止流水线，暂停等待人工过滑块；验证通过跳回商品页后 didFinish 自动继续
+        if urlString.contains("risk_handler") || urlString.contains("cfe.m.jd.com") {
+            status = "⚠️ 触发风控验证，请点「验证」人工完成滑块"
+            onResult?(account, "触发京东风控验证页 → 点主控页「验证」按钮过滑块，过验后自动继续")
+            return
+        }
+
         // 登录页跳转检测：流水线中被带到登录页说明该账号登录态失效（此前会无声卡死）
         if urlString.contains("passport") || urlString.contains("plogin") || urlString.contains("/login") {
             isFollowing = false

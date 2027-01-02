@@ -499,11 +499,14 @@ struct TextPoster: View {
 struct VodCard: View {
     let item: VodItem
     var width: CGFloat = 110
+    /// 网格场景：宽度撑满所在列（列宽由 LazyVGrid 自适应决定），热区与视觉完全一致（v0.3.7）
+    var stretch = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             PosterImage(urlString: item.vodPic, placeholderText: item.vodName)
-                .frame(width: width, height: width * 1.4)
+                .frame(maxWidth: stretch ? .infinity : nil)
+                .frame(width: stretch ? nil : width, height: width * 1.4)
                 .clipShape(RoundedRectangle(cornerRadius: 8))
                 .overlay(alignment: .bottomTrailing) {
                     if let r = item.vodRemarks, !r.isEmpty {
@@ -523,7 +526,8 @@ struct VodCard: View {
                 Text("★ \(s)").font(.system(size: 11)).foregroundColor(.orange)
             }
         }
-        .frame(width: width)
+        .frame(maxWidth: stretch ? .infinity : nil)
+        .frame(width: stretch ? nil : width)
     }
 }
 

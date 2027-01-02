@@ -11,6 +11,10 @@ struct CategoryView: View {
     @State private var types: [TypeItem] = []
     @State private var selTypeId: Int?
     @State private var items: [VodItem] = []
+    // 网格点击（Button+隐藏 NavigationLink，规避 LazyVGrid 内联 NavigationLink 失效：
+    // 分类页吃瓜等栏目首屏前几排点不动，与首页/推荐页同款方案 v0.3.5）
+    @State private var gridItem: VodItem?
+    @State private var gridNext: [VodItem] = []
     @State private var page = 1
     @State private var hasMore = true
     @State private var loading = false
@@ -56,9 +60,14 @@ struct CategoryView: View {
                         typeId: selTypeId,
                         error: items.isEmpty ? error : nil,
                         onRetry: { page = 1; hasMore = true; items = []; loadList() },
-                        onLoadMore: { loadMoreIfNeeded() })
+                        onLoadMore: { loadMoreIfNeeded() },
+                        onOpen: { item, _, next in
+                            gridItem = item
+                            gridNext = next
+                        })
         }
         .navigationTitle("分类")
+        .background(gridNavLink)
         .onAppear {
             if types.isEmpty { loadTypes() }
         }
@@ -70,6 +79,24 @@ struct CategoryView: View {
                 loadList()
             }
         }
+    }
+
+    /// 网格点击的隐藏跳转：gridItem 非空即 push，返回时清空复位
+    private var gridNavLink: some View {
+        NavigationLink(
+            destination: Group {
+                if let g = gridItem {
+                    DetailView(vodId: g.vodId, title: g.vodName ?? "",
+                               listNext: gridNext, typeId: selTypeId)
+                }
+            },
+            isActive: Binding(
+                get: { gridItem != nil },
+                set: { if !$0 { gridItem = nil; gridNext = [] } }
+            ),
+            label: { EmptyView() }
+        )
+        .hidden()
     }
 
     private func loadTypes() {

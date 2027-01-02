@@ -551,8 +551,7 @@ struct DetailView: View {
         // 后台正在预取的就是这一集：等它完成直接复用，避免同一集重复解析下载（v0.3.7）
         if prefetchKey == ep.id, prefetchTask != nil {
             updateStatus("正在缓冲下一集…")
-            Task { @MainActor [weak self] in
-                guard let self else { return }
+            Task { @MainActor in
                 let waitStart = Date()
                 while !Task.isCancelled, self.prefetchTask != nil,
                       Date().timeIntervalSince(waitStart) < 120 {

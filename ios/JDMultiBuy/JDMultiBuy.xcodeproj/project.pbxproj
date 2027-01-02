@@ -1,0 +1,256 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		AA000101 /* JDMultiBuyApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA000101 /* JDMultiBuyApp.swift */; };
+		AA000102 /* AccountStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA000102 /* AccountStore.swift */; };
+		AA000103 /* JDAccountEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA000103 /* JDAccountEngine.swift */; };
+		AA000104 /* WebViewBox.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA000104 /* WebViewBox.swift */; };
+		AA000105 /* MasterView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA000105 /* MasterView.swift */; };
+		AA000106 /* FollowersView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA000106 /* FollowersView.swift */; };
+		AA000107 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA000107 /* SettingsView.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		BA000001 /* JDMultiBuy.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = JDMultiBuy.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		BA000101 /* JDMultiBuyApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JDMultiBuyApp.swift; sourceTree = "<group>"; };
+		BA000102 /* AccountStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountStore.swift; sourceTree = "<group>"; };
+		BA000103 /* JDAccountEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JDAccountEngine.swift; sourceTree = "<group>"; };
+		BA000104 /* WebViewBox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebViewBox.swift; sourceTree = "<group>"; };
+		BA000105 /* MasterView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MasterView.swift; sourceTree = "<group>"; };
+		BA000106 /* FollowersView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FollowersView.swift; sourceTree = "<group>"; };
+		BA000107 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		BA000010 = {
+			isa = PBXGroup;
+			children = (
+				BA000011,
+				BA000020,
+			);
+			sourceTree = "<group>";
+		};
+		BA000011 = {
+			isa = PBXGroup;
+			children = (
+				BA000101,
+				BA000102,
+				BA000103,
+				BA000104,
+				BA000105,
+				BA000106,
+				BA000107,
+			);
+			path = JDMultiBuy;
+			sourceTree = "<group>";
+		};
+		BA000020 = {
+			isa = PBXGroup;
+			children = (
+				BA000001,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		BA000030 /* JDMultiBuy */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = CA000030 /* Build configuration list for PBXNativeTarget "JDMultiBuy" */;
+			buildPhases = (
+				BA000040 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = JDMultiBuy;
+			productName = JDMultiBuy;
+			productReference = BA000001 /* JDMultiBuy.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		BA000050 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1500;
+				LastUpgradeCheck = 1500;
+				TargetAttributes = {
+					BA000030 = {
+						CreatedOnToolsVersion = 15.0;
+					};
+				};
+			};
+			buildConfigurationList = CA000050 /* Build configuration list for PBXProject "JDMultiBuy" */;
+			developmentRegion = zh-Hans;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+				"zh-Hans",
+			);
+			mainGroup = BA000010;
+			productRefGroup = BA000020 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				BA000030 /* JDMultiBuy */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		BA000040 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA000101 /* JDMultiBuyApp.swift in Sources */,
+				AA000102 /* AccountStore.swift in Sources */,
+				AA000103 /* JDAccountEngine.swift in Sources */,
+				AA000104 /* WebViewBox.swift in Sources */,
+				AA000105 /* MasterView.swift in Sources */,
+				AA000106 /* FollowersView.swift in Sources */,
+				AA000107 /* SettingsView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		CA000050A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		CA000050B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		CA000030A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "JDMultiBuy";
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.pdx6318.jdmultibuy;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		CA000030B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "JDMultiBuy";
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.pdx6318.jdmultibuy;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		CA000050 /* Build configuration list for PBXProject "JDMultiBuy" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				CA000050A /* Debug */,
+				CA000050B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		CA000030 /* Build configuration list for PBXNativeTarget "JDMultiBuy" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				CA000030A /* Debug */,
+				CA000030B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = BA000050 /* Project object */;
+}

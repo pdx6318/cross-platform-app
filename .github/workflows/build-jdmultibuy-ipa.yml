@@ -1,0 +1,54 @@
+name: Build JDMultiBuy IPA
+
+on:
+  push:
+    paths:
+      - "ios/JDMultiBuy/**"
+      - ".github/workflows/build-jdmultibuy-ipa.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15-intel
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Build app (unsigned, device SDK)
+        run: |
+          set -e
+          cd ios/JDMultiBuy
+          xcodebuild \
+            -project JDMultiBuy.xcodeproj \
+            -target JDMultiBuy \
+            -configuration Release \
+            -sdk iphoneos \
+            ARCHS=arm64 \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            build
+
+      - name: Package versioned IPA
+        run: |
+          set -e
+          APP_PATH=$(find ios/JDMultiBuy/build -type d -name "*.app" | head -1)
+          echo "Found app: $APP_PATH"
+          VERSION=$(grep -o 'MARKETING_VERSION = [0-9.]*' ios/JDMultiBuy/JDMultiBuy.xcodeproj/project.pbxproj | head -1 | sed 's/MARKETING_VERSION = //')
+          IPA_NAME="JDMultiBuy_iOS_${VERSION}_unsigned.ipa"
+          echo "IPA name: $IPA_NAME"
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+          zip -qry "$IPA_NAME" Payload
+          ls -lh "$IPA_NAME"
+          echo "IPA_NAME=$IPA_NAME" >> "$GITHUB_ENV"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: jdmultibuy-ipa
+          path: JDMultiBuy_iOS_*_unsigned.ipa
+          retention-days: 30

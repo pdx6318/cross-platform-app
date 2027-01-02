@@ -21,6 +21,10 @@ struct OrderConfig: Codable {
     var skuID: String = "100012043978"
     var successPatterns: [String] = ["success", "getOrderSuccess"]
     var loginURL: String = "https://plogin.m.jd.com/login/login"
+    var quantity: Int = 1              // 每单数量
+    var targetOrders: Int = 1          // 提交总单数
+    var orderInterval: Double = 2      // 两单之间间隔秒
+    var autoOpenCashier: Bool = false  // true=提交后停留收银台(人工付款)；false=仅提交不付款
 
     static let key = "jd_multibuy_config"
 
@@ -139,9 +143,11 @@ final class ClipboardWatcher: ObservableObject {
         lastChangeCount = count
         // 仅在剪贴板变化时读取内容（此处会触发一次系统粘贴授权提示）
         let text = UIPasteboard.general.string ?? ""
-        if let sku = Self.extractSKU(from: text) {
+        let sku = Self.extractSKU(from: text)
+        let shortLink = sku == nil ? ShortLinkFinder.findShortLink(in: text) : nil
+        if sku != nil || shortLink != nil {
             DispatchQueue.main.async { [weak self] in
-                self?.detectedSKU = sku
+                self?.detectedSKU = sku ?? shortLink
                 self?.confirmSheet = true
             }
         }
@@ -204,21 +210,64 @@ final class AppModel: ObservableObject {
         fireFollowers()
     }
 
-    /// 主账号自动下单指定 SKU（剪贴板检测确认后调用）
+    /// 停止所有账号的下单流水线与多单循环
+    func stopAll() {
+        for (_, engine) in engines {
+            engine.stop()
+        }
+        lastEvent = "已手动停止全部下单"
+    }
+
+    /// 发起一次完整下单活动：主账号 + 全部跟随账号按配置循环提交
+    func startCampaign(skuID: String) {
+        var cfg = config
+        cfg.skuID = skuID
+        updateConfig(cfg)   // 同步所有引擎配置
+        followerResults = [:]
+        lastEvent = "开始下单 SKU \(skuID)：每单 \(cfg.quantity) 件 × \(cfg.targetOrders) 单"
+
+        let accountsToRun = [store.master].compactMap { $0 } + store.followers
+        for account in accountsToRun {
+            let engine = engine(for: account)
+            engine.onResult = { [weak self] acc, msg in
+                DispatchQueue.main.async {
+                    if acc.isMaster {
+                        self?.lastEvent = "主账号: \(msg)"
+                    } else {
+                        self?.followerResults[acc.id] = msg
+                    }
+                }
+            }
+            engine.triggerOrder(skuID: skuID)
+        }
+    }
+
+    /// 主账号自动下单指定 SKU（剪贴板/输入框确认后调用；短链先解析再进来）
     func masterAutoOrder(skuID: String) {
-        guard let master = store.master else {
-            lastEvent = "未找到主账号"
+        startCampaign(skuID: skuID)
+    }
+
+    /// 从任意文本识别商品：直链/纯数字直接下单；3.cn / u.jd.com 短链后台解析后下单
+    func autoOrderFromText(_ text: String) {
+        if let sku = ClipboardWatcher.extractSKU(from: text) {
+            startCampaign(skuID: sku)
             return
         }
-        let engine = engine(for: master)
-        engine.onResult = { [weak self] _, msg in
+        guard let shortLink = ShortLinkFinder.findShortLink(in: text) else {
+            lastEvent = "未识别出京东商品链接或 SKU"
+            return
+        }
+        lastEvent = "解析短链 \(shortLink)..."
+        ShortLinkFinder.resolve(URL(string: shortLink)!) { [weak self] sku in
             DispatchQueue.main.async {
-                self?.lastEvent = "主账号自动下单: \(msg)"
+                guard let self else { return }
+                if let sku {
+                    self.startCampaign(skuID: sku)
+                } else {
+                    self.lastEvent = "短链解析失败（\(shortLink)），请打开京东确认商品后再试"
+                }
             }
         }
-        lastEvent = "剪贴板商品 SKU \(skuID) → 主账号自动下单"
-        engine.triggerOrder(skuID: skuID)
-        // 询问语义之外：跟随账号不自动跟，用户可在主控页手动点「手动跟随」
     }
 
     /// 手动触发全部跟随账号下单
@@ -235,6 +284,77 @@ final class AppModel: ObservableObject {
         }
         if store.followers.isEmpty {
             lastEvent = "没有跟随账号，请先在「跟随账号」页添加"
+        }
+    }
+}
+
+// MARK: - 京东短链解析（3.cn / u.jd.com 推广链）：后台 WKWebView 跟随跳转提取 SKU
+enum ShortLinkFinder {
+    /// 从文本中提取京东短链或直链 URL
+    static func findShortLink(in text: String) -> String? {
+        guard text.count < 4096 else { return nil }
+        let pattern = "https?://((?:3\\.cn|u\\.jd\\.com|item\\.m\\.jd\\.com|item\\.jd\\.com)/[\\w\\-./?%&=@#]+)"
+        guard let re = try? NSRegularExpression(pattern: pattern) else { return nil }
+        let range = NSRange(text.startIndex..., in: text)
+        if let m = re.firstMatch(in: text, range: range), m.numberOfRanges > 1,
+           let rg = Range(m.range(at: 1), in: text) {
+            return "https://" + String(text[rg])
+        }
+        return nil
+    }
+
+    /// 后台加载短链，跟随跳转后从最终 URL 或页面内容提取 SKU
+    static func resolve(_ url: URL, completion: @escaping (String?) -> Void) {
+        let box = ResolverBox()
+        box.run(url: url, completion: completion)
+    }
+
+    private final class ResolverBox: NSObject, WKNavigationDelegate {
+        private var webView: WKWebView?
+        private var completion: ((String?) -> Void)?
+        private var timer: Timer?
+        private var finished = false
+
+        func run(url: URL, completion: @escaping (String?) -> Void) {
+            self.completion = completion
+            let cfg = WKWebViewConfiguration()
+            cfg.websiteDataStore = .nonPersistent()
+            let wv = WKWebView(frame: CGRect(x: 0, y: 0, width: 375, height: 2000), configuration: cfg)
+            wv.navigationDelegate = self
+            webView = wv
+            wv.load(URLRequest(url: url))
+            // 12 秒超时兜底
+            timer = Timer.scheduledTimer(withTimeInterval: 12, repeats: false) { [weak self] _ in
+                self?.finish(nil)
+            }
+        }
+
+        private func finish(_ sku: String?) {
+            guard !finished else { return }
+            finished = true
+            timer?.invalidate()
+            webView?.stopLoading()
+            webView = nil
+            completion?(sku)
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            if let sku = ClipboardWatcher.extractSKU(from: webView.url?.absoluteString ?? "") {
+                finish(sku)
+                return
+            }
+            webView.evaluateJavaScript("document.body ? document.body.innerText.slice(0,4000) : ''") { [weak self] r, _ in
+                guard let self else { return }
+                let text = (r as? String) ?? ""
+                if let sku = ClipboardWatcher.extractSKU(from: text) {
+                    self.finish(sku)
+                }
+                // 未提取到则等待下一次 didFinish（跳转链路）或超时兜底
+            }
+        }
+
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            finish(nil)
         }
     }
 }

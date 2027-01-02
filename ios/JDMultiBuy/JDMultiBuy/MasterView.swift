@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 主控页 v2：简洁操作面板（登录弹窗 + 链接输入/粘贴 + 自动下单），京东页面后台执行不占屏
+/// 主控页 v3：面板化（登录弹窗显示用户名 / 链接粘贴识别含短链 / 数量与单数 / 付款模式 / 停止按钮）
 struct MasterView: View {
     @EnvironmentObject var model: AppModel
     @Environment(\.scenePhase) private var scenePhase
@@ -14,13 +14,20 @@ struct MasterView: View {
 
     var body: some View {
         Form {
-            // 登录区
+            // 主账号区
             Section("主账号") {
                 HStack {
                     Image(systemName: loginIconName)
                         .foregroundColor(.orange)
-                    Text(masterEngine?.status ?? "初始化...")
-                        .font(.footnote)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(masterEngine?.status ?? "初始化...")
+                            .font(.footnote)
+                        if let name = masterEngine?.username, !name.isEmpty {
+                            Text(name)
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                    }
                     Spacer()
                     Button {
                         masterEngine?.openLogin()
@@ -33,11 +40,11 @@ struct MasterView: View {
                 }
             }
 
-            // 商品区
-            Section("商品下单") {
+            // 商品识别区
+            Section("商品（支持 3.cn / u.jd.com 短链、商品直链、纯数字 SKU）") {
                 HStack {
-                    TextField("粘贴京东商品链接或直接输入SKU", text: $inputText)
-                        .keyboardType(.URL)
+                    TextField("粘贴商品链接或分享文案，或直接输入SKU", text: $inputText)
+                        .font(.footnote)
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
                     Button("粘贴") {
@@ -46,23 +53,54 @@ struct MasterView: View {
                     .buttonStyle(.bordered)
                 }
                 Button {
-                    orderFromInput()
+                    model.autoOrderFromText(inputText)
                 } label: {
-                    Label("识别并主账号下单", systemImage: "cart.fill")
+                    Label("识别并自动下单", systemImage: "cart.fill")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(resolvedSKU == nil)
+                .disabled(!inputRecognizable)
 
-                if let sku = resolvedSKU {
-                    Label("已识别 SKU: \(sku)", systemImage: "checkmark.circle")
+                if inputRecognizable {
+                    Label("已识别，可下单", systemImage: "checkmark.circle")
                         .font(.footnote)
                         .foregroundColor(.green)
                 }
             }
 
+            // 下单参数区
+            Section("下单参数") {
+                Stepper("每单数量：\(model.config.quantity) 件", value: $model.config.quantity, in: 1...99)
+                    .onChange(of: model.config.quantity) { _ in saveConfig() }
+                Stepper("提交单数：\(model.config.targetOrders) 单", value: $model.config.targetOrders, in: 1...50)
+                    .onChange(of: model.config.targetOrders) { _ in saveConfig() }
+                Picker("付款方式", selection: $model.config.autoOpenCashier) {
+                    Text("仅提交不付款").tag(false)
+                    Text("提交后停留收银台").tag(true)
+                }
+                .pickerStyle(.menu)
+                .onChange(of: model.config.autoOpenCashier) { _ in saveConfig() }
+                HStack {
+                    Button {
+                        model.startCampaign(skuID: model.config.skuID)
+                    } label: {
+                        Label("按默认商品开抢", systemImage: "play.fill")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+
+                    Button(role: .destructive) {
+                        model.stopAll()
+                    } label: {
+                        Label("停止下单", systemImage: "stop.fill")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                }
+            }
+
             // 跟随区
-            Section("跟随账号") {
+            Section("跟随账号（\(model.store.followers.count)）") {
                 HStack {
                     ForEach(model.store.followers) { f in
                         let msg = model.followerResults[f.id] ?? "监听中"
@@ -74,11 +112,6 @@ struct MasterView: View {
                             .cornerRadius(6)
                     }
                 }
-                Button {
-                    model.fireFollowers()
-                } label: {
-                    Label("全部跟随下单", systemImage: "bolt.horizontal.circle")
-                }
             }
 
             // 状态区
@@ -89,7 +122,7 @@ struct MasterView: View {
             }
 
             Section {
-                Text("下单使用账号默认收货地址与默认支付方式（结算页提交后需尽快在京东收银台完成付款）。剪贴板检测到京东商品链接时也会自动弹窗询问。")
+                Text("· 下单使用账号默认收货地址；结算页会尝试注入数量，若京东 H5 不支持则按 1 件提交。\n· 「仅提交不付款」：订单生成后立即离开收银台，之后去京东 App 付款。\n· 「提交后停留收银台」：提交后页面停在收银台，点上方「登录」弹窗即可看到并人工输入支付密码（App 不存储、不代输支付密码）。\n· 无库存/未开抢/需预约的商品会自动提示并停止。")
                     .font(.caption2)
                     .foregroundColor(.secondary)
             }
@@ -127,25 +160,27 @@ struct MasterView: View {
             }
         }
         .alert("剪贴板检测到京东商品", isPresented: $showClipboardAlert) {
-            Button("主账号自动下单") {
+            Button("自动下单") {
                 model.clipboard.confirmSheet = false
-                if let sku = model.clipboard.detectedSKU {
-                    model.masterAutoOrder(skuID: sku)
+                if let detected = model.clipboard.detectedSKU {
+                    model.autoOrderFromText(detected)
                 }
             }
             Button("仅设为默认商品") {
                 model.clipboard.confirmSheet = false
-                if let sku = model.clipboard.detectedSKU {
-                    var cfg = model.config
-                    cfg.skuID = sku
-                    model.updateConfig(cfg)
+                if let detected = model.clipboard.detectedSKU {
+                    if let sku = ClipboardWatcher.extractSKU(from: detected) {
+                        var cfg = model.config
+                        cfg.skuID = sku
+                        model.updateConfig(cfg)
+                    }
                 }
             }
             Button("取消", role: .cancel) {
                 model.clipboard.confirmSheet = false
             }
         } message: {
-            Text("SKU: \(model.clipboard.detectedSKU ?? "")\n确认后主账号将自动打开该商品并提交订单（跟随账号可点「全部跟随下单」一起买）。")
+            Text("\(model.clipboard.detectedSKU ?? "")\n确认后主账号与跟随账号将按下方参数自动下单。")
         }
     }
 
@@ -161,13 +196,12 @@ struct MasterView: View {
         return "antenna.rtl"
     }
 
-    /// 从输入框解析 SKU：支持纯数字 SKU 或京东商品链接
-    private var resolvedSKU: String? {
-        ClipboardWatcher.extractSKU(from: inputText)
+    private var inputRecognizable: Bool {
+        ClipboardWatcher.extractSKU(from: inputText) != nil
+            || ShortLinkFinder.findShortLink(in: inputText) != nil
     }
 
-    private func orderFromInput() {
-        guard let sku = resolvedSKU else { return }
-        model.masterAutoOrder(skuID: sku)
+    private func saveConfig() {
+        model.updateConfig(model.config)
     }
 }

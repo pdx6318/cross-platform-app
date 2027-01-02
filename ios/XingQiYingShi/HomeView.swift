@@ -140,8 +140,8 @@ struct HomeView: View {
     /// 统一的栏目切换入口：按切换方向设置过渡方向 + 动画改变 selTab
     private func switchTab(to idx: Int, forward: Bool? = nil) {
         guard idx != selTab else { return }
-        let dir: Int = forward ?? (idx > selTab ? 1 : -1)
-        tabEdge = dir > 0 ? .trailing : .leading
+        let goForward = forward ?? (idx > selTab)
+        tabEdge = goForward ? .trailing : .leading
         withAnimation(.easeInOut(duration: 0.28)) { selTab = idx }
     }
 

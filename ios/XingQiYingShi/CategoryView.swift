@@ -125,6 +125,9 @@ struct VodGridList: View {
     var error: String? = nil
     var onRetry: (() -> Void)? = nil
     var onLoadMore: () -> Void
+    /// 首页栏目 tab 传入：用 Button+隐藏 NavigationLink push（LazyVGrid 内 NavigationLink
+    /// 在 `.id()` 重建后首屏会失效，表现为前几排点不动；与推荐页同款方案规避）
+    var onOpen: ((VodItem, Int, [VodItem]) -> Void)? = nil
 
     var body: some View {
         Group {
@@ -144,14 +147,23 @@ struct VodGridList: View {
                     LazyVGrid(columns: cols, spacing: 12) {
                         ForEach(items.indices, id: \.self) { idx in
                             let it = items[idx]
-                            NavigationLink {
-                                DetailView(vodId: it.vodId, title: it.vodName ?? "",
-                                           listNext: idx + 1 < items.count ? Array(items[(idx + 1)...]) : [],
-                                           typeId: typeId)
-                            } label: {
-                                VodCard(item: it, width: 105)
+                            let next = idx + 1 < items.count ? Array(items[(idx + 1)...]) : []
+                            Group {
+                                if let onOpen {
+                                    Button { onOpen(it, idx, next) } label: {
+                                        VodCard(item: it, width: 105)
+                                    }
+                                    .buttonStyle(.plain)
+                                } else {
+                                    NavigationLink {
+                                        DetailView(vodId: it.vodId, title: it.vodName ?? "",
+                                                   listNext: next, typeId: typeId)
+                                    } label: {
+                                        VodCard(item: it, width: 105)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
                             }
-                            .buttonStyle(.plain)
                             .onAppear {
                                 // 滑到倒数第 4 项触发加载下一页
                                 if idx >= items.count - 4 { onLoadMore() }

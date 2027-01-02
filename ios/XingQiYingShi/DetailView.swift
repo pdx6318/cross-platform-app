@@ -35,6 +35,8 @@ final class PlaySession: ObservableObject {
     var resumeApplying = false
     /// 每秒播放秒数/总时长回调，用于记住续播进度
     var onTime: ((Double, Double) -> Void)?
+    /// 全屏竖滑切集（对齐红果）：入参 +1 上滑下一集、-1 下滑上一集
+    var onSwipeEpisode: ((Int) -> Void)?
 }
 
 // 详情页：对齐安卓版布局——顶部内嵌 16:9 播放器，下方海报信息/导演主演/简介/线路 chips/选集网格
@@ -217,6 +219,7 @@ struct DetailView: View {
             session.onEnded = { endedURL in playNext(from: endedURL) }
             session.onProgress = { maybePrefetchNext(progress: $0) }
             session.onTime = { sec, dur in saveProgress(seconds: sec, duration: dur) }
+            session.onSwipeEpisode = { delta in swipeEpisode(delta) }
             if detail == nil && error == nil { load() }
         }
         // 退出详情页兜底：暂停全部播放器（全屏播放打开时本回调也会触发，此时 showPlayer==true 跳过）
@@ -230,6 +233,7 @@ struct DetailView: View {
                 session.onEnded = nil
                 session.onProgress = nil
                 session.onTime = nil
+                session.onSwipeEpisode = nil
             }
         }
     }
@@ -679,6 +683,28 @@ struct DetailView: View {
     }
 
     /// 播完自动无缝衔接下一集（当前线路顺序下一集）；已是最后一集则尝试「播完后播放下一部」
+    /// 全屏竖滑切集（对齐红果）：delta +1 上滑下一集、-1 下滑上一集；边界时给轻提示
+    private func swipeEpisode(_ delta: Int) {
+        guard !resolving else { return }
+        guard selSource >= 0, selSource < sources.count,
+              let eps = sources[selSource].episodes, !eps.isEmpty else { return }
+        var pos = currentEpPos
+        if pos < 0 || pos >= eps.count {
+            pos = currentEp.flatMap { ce in eps.firstIndex(where: { $0.id == ce.id }) } ?? -1
+        }
+        let np = pos + delta
+        guard np >= 0, np < eps.count else {
+            let msg = delta > 0 ? "已经是最后一集了" : "已经是第一集了"
+            session.hint = msg
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak session] in
+                if session?.hint == msg { session?.hint = nil }
+            }
+            return
+        }
+        // 上滑下一集优先命中半集预取缓存，无缝衔接
+        play(eps[np])
+    }
+
     private func playNext(from endedURL: URL) {
         // 只认当前正在播的这一集：内嵌 + 全屏两个播放器都可能上报结束事件，避免重复推进连跳两集
         guard !resolving, let cur = currentPlay, cur.url == endedURL else { return }

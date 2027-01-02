@@ -129,12 +129,13 @@ struct HomeView: View {
         currentTypeId.map { "cat-\($0)" } ?? "recommend"
     }
 
-    /// 栏目切换过渡：新页从目标方向滑入，旧页向相反方向滑出，均带淡入淡出
+    /// 栏目切换过渡：新页带方向轻位移滑入、旧页反向轻移淡出（全宽平移观感生硬，v0.3.10 改柔）
     private var pageTransition: AnyTransition {
-        let outEdge: Edge = tabEdge == .trailing ? .leading : .trailing
+        let inX: CGFloat = tabEdge == .trailing ? 90 : -90
+        let outX: CGFloat = tabEdge == .trailing ? -70 : 70
         return .asymmetric(
-            insertion: .move(edge: tabEdge).combined(with: .opacity),
-            removal: .move(edge: outEdge).combined(with: .opacity))
+            insertion: .offset(x: inX).combined(with: .opacity),
+            removal: .offset(x: outX).combined(with: .opacity))
     }
 
     /// 统一的栏目切换入口：按切换方向设置过渡方向 + 动画改变 selTab
@@ -142,7 +143,7 @@ struct HomeView: View {
         guard idx != selTab else { return }
         let goForward = forward ?? (idx > selTab)
         tabEdge = goForward ? .trailing : .leading
-        withAnimation(.easeInOut(duration: 0.28)) { selTab = idx }
+        withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) { selTab = idx }
     }
 
     private var currentTypeId: Int? {
@@ -166,12 +167,12 @@ struct HomeView: View {
             }
     }
 
-    // 继续观看悬浮卡（对齐安卓 historyItemLayout）
+    // 继续观看悬浮卡（对齐安卓 historyItemLayout）；候选只取最近 2 条，x 掉不再自动冒出
     @ViewBuilder
     private var continueCard: some View {
-        if let h = history.items.first {
+        if let h = history.continueCandidates.first {
             ContinueWatchingCard(item: h,
-                                 onClose: { history.remove(vodId: h.vodId) },
+                                 onClose: { history.dismissFromHome(vodId: h.vodId) },
                                  onTap: {
                                      resumeHistory = h
                                      playing = VodItem(vodId: h.vodId, vodName: h.title, vodPic: h.pic)

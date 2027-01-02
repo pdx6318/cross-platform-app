@@ -6,6 +6,7 @@ import Foundation
 final class OrderAPIClient {
     let account: Account
     private let session: URLSession
+    private let cookies: [HTTPCookie]
     private let UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 
     private(set) var cancelled = false
@@ -16,13 +17,18 @@ final class OrderAPIClient {
 
     init(account: Account, cookies: [HTTPCookie]) {
         self.account = account
+        self.cookies = cookies
         let cfg = URLSessionConfiguration.default
-        let storage = HTTPCookieStorage()
-        cfg.httpCookieStorage = storage
-        cfg.httpShouldSetCookies = true
+        cfg.httpShouldSetCookies = false
         cfg.timeoutIntervalForRequest = 15
         session = URLSession(configuration: cfg)
-        storage.setCookies(cookies)
+    }
+
+    /// 手动拼 Cookie 头（每账号独立会话，避免 HTTPCookieStorage.shared 串号）
+    private func cookieHeader() -> String {
+        cookies.filter { $0.domain.contains("jd.com") }
+               .map { "\($0.name)=\($0.value)" }
+               .joined(separator: "; ")
     }
 
     func cancel() { cancelled = true }
@@ -88,6 +94,7 @@ final class OrderAPIClient {
         req.httpMethod = "POST"
         req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         req.setValue(UA, forHTTPHeaderField: "User-Agent")
+        req.setValue(cookieHeader(), forHTTPHeaderField: "Cookie")
         req.setValue("https://cart.jd.com", forHTTPHeaderField: "Origin")
         req.setValue("https://cart.jd.com", forHTTPHeaderField: "Referer")
         let body = "{\"operations\":[{\"carttype\":1,\"TheSkus\":[{\"Id\":\"\(sku)\",\"num\":\(num)}]}]}"
@@ -102,6 +109,7 @@ final class OrderAPIClient {
         guard let url = URL(string: "https://trade.jd.com/shopping/order/getOrderInfo.action?rid=\(Int(Date().timeIntervalSince1970 * 1000))") else { return false }
         var req = URLRequest(url: url)
         req.setValue(UA, forHTTPHeaderField: "User-Agent")
+        req.setValue(cookieHeader(), forHTTPHeaderField: "Cookie")
         req.setValue("https://cart.jd.com/cart", forHTTPHeaderField: "Referer")
         guard let (data, resp) = try? synchronous(req), isHTTPSuccess(resp) else { return false }
         let html = string(of: data)
@@ -121,6 +129,7 @@ final class OrderAPIClient {
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.setValue(UA, forHTTPHeaderField: "User-Agent")
+        req.setValue(cookieHeader(), forHTTPHeaderField: "Cookie")
         req.setValue("trade.jd.com", forHTTPHeaderField: "Host")
         req.setValue("https://trade.jd.com/shopping/order/getOrderInfo.action", forHTTPHeaderField: "Referer")
         req.setValue("application/x-www-form-urlencoded; charset=UTF-8", forHTTPHeaderField: "Content-Type")

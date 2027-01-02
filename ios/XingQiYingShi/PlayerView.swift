@@ -218,10 +218,11 @@ final class InlinePlayerVC: AVPlayerViewController, UIGestureRecognizerDelegate 
         return true
     }
 
-    /// 快速竖滑才进入切集；长按倍速进行中（含锁定态）滑动手势不抢
+    /// 快速竖滑才进入切集；长按按住中（pressing/待退出）不抢；锁定 2× 态放行——
+    /// 切集时先恢复原速（v0.3.6 修复：锁定态上滑换集被禁导致不生效）
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard gestureRecognizer === epSwipe else { return true }
-        if session?.speedState != .none { return false }
+        if session?.speedState == .pressing || session?.speedState == .pendingExit { return false }
         if let p = gestureRecognizer as? UIPanGestureRecognizer {
             let v = p.velocity(in: view)
             return abs(v.y) > abs(v.x) * 1.2
@@ -234,6 +235,8 @@ final class InlinePlayerVC: AVPlayerViewController, UIGestureRecognizerDelegate 
         guard epSwipe == nil else { return }
         let pan = UIPanGestureRecognizer(target: self, action: #selector(handleEpisodeSwipe(_:)))
         pan.delegate = self
+        // 不吞触摸：长按倍速、点按控制条等手势照常工作
+        pan.cancelsTouchesInView = false
         view.addGestureRecognizer(pan)
         epSwipe = pan
     }
@@ -242,8 +245,12 @@ final class InlinePlayerVC: AVPlayerViewController, UIGestureRecognizerDelegate 
         guard g.state == .ended else { return }
         let t = g.translation(in: view)
         let v = g.velocity(in: view)
-        // 竖向快速滑动 ≥50pt 且竖向占优、速度足够才判为切集；横向滑动留给系统返回等手势
-        guard abs(t.y) >= 50, abs(t.y) > abs(t.x) * 1.2, abs(v.y) > 150 else { return }
+        // 竖向快速滑动 ≥40pt 且竖向占优、速度足够才判为切集；横向滑动留给系统返回等手势
+        guard abs(t.y) >= 40, abs(t.y) > abs(t.x) * 1.2, abs(v.y) > 100 else { return }
+        // 锁定 2× 态切集：先恢复原速再换集（v0.3.6）
+        if session?.speedLocked == true || session?.speedState != .none {
+            commitExitBySwipe()
+        }
         session?.onSwipeEpisode?(t.y < 0 ? 1 : -1)
     }
 

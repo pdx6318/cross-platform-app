@@ -19,6 +19,11 @@ struct HomeView: View {
     @State private var playing: VodItem?
     /// 从「继续观看」悬浮卡进入时携带的续播集数与秒数
     @State private var resumeHistory: HistoryItem?
+    // 栏目 tab 网格点击（Button+隐藏 NavigationLink，规避 LazyVGrid 首屏 NavigationLink 失效）
+    @State private var gridItem: VodItem?
+    @State private var gridNext: [VodItem] = []
+    @State private var gridTypeId: Int?
+    @State private var gridActive = false
     @State private var moreRow: HomeRow?
     @State private var showSearch = false
     @State private var showHistory = false
@@ -58,6 +63,7 @@ struct HomeView: View {
         .overlay(alignment: .bottom) { continueCard }
         .toolbar(.hidden, for: .navigationBar)
         .background(navLinkPlaying)
+        .background(navLinkGrid)
         .background(navLinkMore)
         .background(NavigationLink(destination: SearchView(),
                                    isActive: $showSearch, label: { EmptyView() }).hidden())
@@ -99,7 +105,13 @@ struct HomeView: View {
     @ViewBuilder
     private var pageContent: some View {
         if let tid = currentTypeId {
-            HomeCategoryTab(typeId: tid)
+            HomeCategoryTab(typeId: tid,
+                            onOpen: { item, _, next in
+                                gridItem = item
+                                gridNext = next
+                                gridTypeId = tid
+                                gridActive = true
+                            })
                 .id(tid)
         } else {
             recommendPage
@@ -152,6 +164,21 @@ struct HomeView: View {
             },
             isActive: Binding(get: { playing != nil },
                               set: { if !$0 { playing = nil; resumeHistory = nil } }),
+            label: { EmptyView() }
+        )
+        .hidden()
+    }
+
+    private var navLinkGrid: some View {
+        NavigationLink(
+            destination: Group {
+                if let g = gridItem {
+                    DetailView(vodId: g.vodId, title: g.vodName ?? "",
+                               listNext: gridNext, typeId: gridTypeId)
+                }
+            },
+            isActive: Binding(get: { gridActive },
+                              set: { if !$0 { gridActive = false; gridItem = nil; gridNext = [] } }),
             label: { EmptyView() }
         )
         .hidden()
@@ -295,6 +322,7 @@ struct HomeView: View {
 
 struct HomeCategoryTab: View {
     let typeId: Int
+    var onOpen: ((VodItem, Int, [VodItem]) -> Void)? = nil
 
     @State private var items: [VodItem] = []
     @State private var page = 1
@@ -307,7 +335,8 @@ struct HomeCategoryTab: View {
         VodGridList(items: items, hasMore: hasMore, loading: loading,
                     error: items.isEmpty ? error : nil,
                     onRetry: { page = 1; hasMore = true; items = []; loadList() },
-                    onLoadMore: { loadMoreIfNeeded() })
+                    onLoadMore: { loadMoreIfNeeded() },
+                    onOpen: onOpen)
             .onAppear { if !loadedOnce { loadedOnce = true; loadList() } }
     }
 

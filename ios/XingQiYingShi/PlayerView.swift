@@ -69,9 +69,12 @@ enum SpeedHUDState: Equatable {
 }
 
 // 倍速提示：轻透胶囊 + 底部「2.0 倍速快进中」，不铺黑底挡画面；内嵌与全屏共用
+// 对齐红果：锁定倍速后提示停留约 2 秒慢慢淡出（倍速保持不变），再按住/准备退出时重新出现
 struct SpeedOverlay: View {
     @ObservedObject var session: PlaySession
     var compact = false
+    @State private var hintVisible = true
+    @State private var fadeTask: Task<Void, Never>? = nil
 
     private var hintText: String {
         switch session.speedState {
@@ -109,7 +112,28 @@ struct SpeedOverlay: View {
                     .padding(.bottom, compact ? 6 : 14)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .opacity(hintVisible ? 1 : 0)
+                .animation(.easeOut(duration: 0.6), value: hintVisible)
                 .allowsHitTesting(false)
+            }
+        }
+        .onChange(of: session.speedState) { st in
+            fadeTask?.cancel()
+            switch st {
+            case .locked:
+                // 锁定：提示先显示，2 秒后淡出（倍速不变）
+                hintVisible = true
+                fadeTask = Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    guard !Task.isCancelled else { return }
+                    hintVisible = false
+                }
+            case .pressing, .pendingExit:
+                // 按住中 / 准备退出：提示保持可见
+                hintVisible = true
+            case .none:
+                // 复位，供下一次长按重新显示
+                hintVisible = true
             }
         }
     }

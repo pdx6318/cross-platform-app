@@ -504,9 +504,26 @@ struct VodCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
+            posterView
+            Text(Txt.clean(item.vodName))
+                .font(.system(size: 13, weight: .medium))
+                .foregroundColor(.primary)
+                .lineLimit(1)
+            if let s = item.vodScore, !s.isEmpty {
+                Text("★ \(s)").font(.system(size: 11)).foregroundColor(.orange)
+            }
+        }
+        .frame(maxWidth: stretch ? .infinity : nil)
+        .frame(width: stretch ? nil : width)
+    }
+
+    /// 封面：stretch 时用 GeometryReader 取网格实际列宽，PosterImage 仍走固定宽度路径，
+    /// 彻底避免 scaledToFill 溢出格子互相叠盖（v0.3.7 引入、v0.3.8 修复）
+    private var posterView: some View {
+        GeometryReader { geo in
+            let w = stretch ? geo.size.width : width
             PosterImage(urlString: item.vodPic, placeholderText: item.vodName)
-                .frame(maxWidth: stretch ? .infinity : nil)
-                .frame(width: stretch ? nil : width, height: width * 1.4)
+                .frame(width: w, height: width * 1.4)
                 .clipShape(RoundedRectangle(cornerRadius: 8))
                 .overlay(alignment: .bottomTrailing) {
                     if let r = item.vodRemarks, !r.isEmpty {
@@ -518,16 +535,8 @@ struct VodCard: View {
                             .padding(3)
                     }
                 }
-            Text(Txt.clean(item.vodName))
-                .font(.system(size: 13, weight: .medium))
-                .foregroundColor(.primary)
-                .lineLimit(1)
-            if let s = item.vodScore, !s.isEmpty {
-                Text("★ \(s)").font(.system(size: 11)).foregroundColor(.orange)
-            }
         }
-        .frame(maxWidth: stretch ? .infinity : nil)
-        .frame(width: stretch ? nil : width)
+        .frame(width: stretch ? nil : width, height: width * 1.4)
     }
 }
 

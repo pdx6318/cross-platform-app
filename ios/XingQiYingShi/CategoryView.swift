@@ -62,6 +62,8 @@ struct CategoryView: View {
                         onRetry: { page = 1; hasMore = true; items = []; loadList() },
                         onLoadMore: { loadMoreIfNeeded() },
                         onOpen: { item, _, next in
+                            // push 动画进行中忽略新点击：避免连点时 destination 被换成后点的卡片（焦点错乱）
+                            guard gridItem == nil else { return }
                             gridItem = item
                             gridNext = next
                         })
@@ -178,7 +180,9 @@ struct VodGridList: View {
                             Group {
                                 if let onOpen {
                                     Button { onOpen(it, idx, next) } label: {
-                                        VodCard(item: it, width: 105)
+                                        // 撑满列宽 + contentShape：热区与卡片视觉完全一致，杜绝「焦点乱」
+                                        VodCard(item: it, width: 105, stretch: true)
+                                            .contentShape(Rectangle())
                                     }
                                     .buttonStyle(.plain)
                                 } else {
@@ -186,7 +190,8 @@ struct VodGridList: View {
                                         DetailView(vodId: it.vodId, title: it.vodName ?? "",
                                                    listNext: next, typeId: typeId)
                                     } label: {
-                                        VodCard(item: it, width: 105)
+                                        VodCard(item: it, width: 105, stretch: true)
+                                            .contentShape(Rectangle())
                                     }
                                     .buttonStyle(.plain)
                                 }

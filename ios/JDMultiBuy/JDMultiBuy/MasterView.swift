@@ -70,6 +70,12 @@ struct MasterView: View {
 
             // 下单参数区
             Section("下单参数") {
+                Picker("下单模式", selection: $model.config.useAPIMode) {
+                    Text("API直连(推荐)").tag(true)
+                    Text("页面模拟").tag(false)
+                }
+                .pickerStyle(.menu)
+                .onChange(of: model.config.useAPIMode) { _ in saveConfig() }
                 Stepper("每单数量：\(model.config.quantity) 件", value: $model.config.quantity, in: 1...99)
                     .onChange(of: model.config.quantity) { _ in saveConfig() }
                 Stepper("提交单数：\(model.config.targetOrders) 单", value: $model.config.targetOrders, in: 1...50)

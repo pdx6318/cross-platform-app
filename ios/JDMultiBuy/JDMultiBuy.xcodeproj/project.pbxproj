@@ -14,6 +14,7 @@
 		AA000105 /* MasterView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA000105 /* MasterView.swift */; };
 		AA000106 /* FollowersView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA000106 /* FollowersView.swift */; };
 		AA000107 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA000107 /* SettingsView.swift */; };
+		AA000108 /* OrderAPIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA000108 /* OrderAPIClient.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -25,6 +26,7 @@
 		BA000105 /* MasterView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MasterView.swift; sourceTree = "<group>"; };
 		BA000106 /* FollowersView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FollowersView.swift; sourceTree = "<group>"; };
 		BA000107 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		BA000108 /* OrderAPIClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OrderAPIClient.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -46,6 +48,7 @@
 				BA000105,
 				BA000106,
 				BA000107,
+				BA000108,
 			);
 			path = JDMultiBuy;
 			sourceTree = "<group>";
@@ -121,6 +124,7 @@
 				AA000105 /* MasterView.swift in Sources */,
 				AA000106 /* FollowersView.swift in Sources */,
 				AA000107 /* SettingsView.swift in Sources */,
+				AA000108 /* OrderAPIClient.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -194,7 +198,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0.3;
+				MARKETING_VERSION = 1.0.4;
 				PRODUCT_BUNDLE_IDENTIFIER = com.pdx6318.jdmultibuy;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -220,7 +224,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0.3;
+				MARKETING_VERSION = 1.0.4;
 				PRODUCT_BUNDLE_IDENTIFIER = com.pdx6318.jdmultibuy;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;

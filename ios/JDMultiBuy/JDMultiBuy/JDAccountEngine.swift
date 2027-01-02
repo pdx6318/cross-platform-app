@@ -242,38 +242,39 @@ final class JDAccountEngine: NSObject, ObservableObject, WKNavigationDelegate {
     }
 
     // MARK: - 注入脚本
-    // 商品页：先检测库存/开抢关键词，再点击「立即下单」
+    // 商品页：先检测库存/开抢关键词，再点击「立即下单」（Promise 异步轮询，evaluateJavaScript 等待 resolve）
     static let orderAndStockScript = """
     (function(){
-      var badWords = ['无货','缺货','到货通知','已下柜','售罄','尚未开始','未开始','请预约','库存不足'];
-      var bodyText = document.body ? document.body.innerText : '';
-      for (var i=0;i<badWords.length;i++){
-        if (bodyText.indexOf(badWords[i]) > -1 && bodyText.length < 6000) {
-          return 'oos:' + badWords[i];
+      return new Promise(function(resolve){
+        var badWords = ['无货','缺货','到货通知','已下柜','售罄','尚未开始','未开始','请预约','库存不足'];
+        var bodyText = document.body ? document.body.innerText : '';
+        if (bodyText.length < 8000) {
+          for (var i=0;i<badWords.length;i++){
+            if (bodyText.indexOf(badWords[i]) > -1) { resolve('oos:' + badWords[i]); return; }
+          }
         }
-      }
-      var sels = ['#InitCartUrl','.btn-buy','.buy-btn-02','a[onclick*="buy"]','.btn-buynow'];
-      var attempt = 0;
-      function find(){
-        for (var i=0;i<sels.length;i++){
-          var b = document.querySelector(sels[i]);
-          if (b && b.offsetParent !== null) return b;
+        var sels = ['#InitCartUrl','.btn-buy','.buy-btn-02','.btn-buynow','a[onclick*="buy"]','[class*="buynow"]','[class*="buyBtn"]'];
+        var attempt = 0;
+        function find(){
+          for (var i=0;i<sels.length;i++){
+            var b = document.querySelector(sels[i]);
+            if (b && b.offsetParent !== null) return b;
+          }
+          var links = document.querySelectorAll('a,div,button,span');
+          for (var j=0;j<links.length;j++){
+            var t = links[j].textContent || '';
+            if ((t.indexOf('立即下单')>-1 || t.indexOf('立即购买')>-1) && t.length < 12) return links[j];
+          }
+          return null;
         }
-        var links = document.querySelectorAll('a,div,button,span');
-        for (var j=0;j<links.length;j++){
-          var t = links[j].textContent || '';
-          if ((t.indexOf('立即下单')>-1 || t.indexOf('立即购买')>-1) && t.length < 12) return links[j];
+        function tick(){
+          var b = find();
+          if (b){ b.click(); resolve('clicked'); return; }
+          if (++attempt < 20) { setTimeout(tick, 300); return; }
+          resolve('not-found');
         }
-        return null;
-      }
-      function tick(){
-        var b = find();
-        if (b){ b.click(); return 'clicked'; }
-        if (++attempt < 20) setTimeout(tick, 300);
-        return 'not-found';
-      }
-      tick();
-      return 'clicked-pending';
+        tick();
+      });
     })();
     """
 

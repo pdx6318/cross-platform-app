@@ -25,6 +25,7 @@ struct OrderConfig: Codable {
     var targetOrders: Int = 1          // 提交总单数
     var orderInterval: Double = 2      // 两单之间间隔秒
     var autoOpenCashier: Bool = false  // true=提交后停留收银台(人工付款)；false=仅提交不付款
+    var useAPIMode: Bool = true        // true=API直连(借鉴JdBuyer)；false=页面模拟点击；API失败自动回退页面
 
     static let key = "jd_multibuy_config"
 
@@ -181,6 +182,7 @@ final class AppModel: ObservableObject {
     @Published var followerResults: [UUID: String] = [:]
 
     private var engines: [UUID: JDAccountEngine] = [:]
+    private var apiClients: [OrderAPIClient] = []
     private var lastFireTime: Date = .distantPast
     private let fireCooldown: TimeInterval = 8   // 成功页冷却，防重复触发
 
@@ -215,16 +217,25 @@ final class AppModel: ObservableObject {
         for (_, engine) in engines {
             engine.stop()
         }
+        for client in apiClients {
+            client.cancel()
+        }
+        apiClients = []
         lastEvent = "已手动停止全部下单"
     }
 
     /// 发起一次完整下单活动：主账号 + 全部跟随账号按配置循环提交
-    func startCampaign(skuID: String) {
+    func startCampaign(skuID: String, allowAPIFallback: Bool = true) {
         var cfg = config
         cfg.skuID = skuID
         updateConfig(cfg)   // 同步所有引擎配置
         followerResults = [:]
-        lastEvent = "开始下单 SKU \(skuID)：每单 \(cfg.quantity) 件 × \(cfg.targetOrders) 单"
+        lastEvent = "开始下单 SKU \(skuID)：每单 \(cfg.quantity) 件 × \(cfg.targetOrders) 单（\(cfg.useAPIMode ? "API直连" : "页面模拟")）"
+
+        if cfg.useAPIMode {
+            startAPICampaign(skuID: skuID, fallback: allowAPIFallback)
+            return
+        }
 
         let accountsToRun = [store.master].compactMap { $0 } + store.followers
         for account in accountsToRun {
@@ -240,6 +251,46 @@ final class AppModel: ObservableObject {
             }
             engine.triggerOrder(skuID: skuID)
         }
+    }
+
+    /// API 直连模式：同步每账号 Cookie 到 URLSession 直调京东下单接口
+    private func startAPICampaign(skuID: String, fallback: Bool) {
+        let accountsToRun = [store.master].compactMap { $0 } + store.followers
+        let group = DispatchGroup()
+        for account in accountsToRun {
+            group.enter()
+            AccountDataStores.store(for: account).httpCookieStore.getAllCookies { [weak self] cookies in
+                guard let self else { return }
+                DispatchQueue.main.async {
+                    let client = OrderAPIClient(account: account, cookies: cookies)
+                    self.apiClients.append(client)
+                    let isMaster = account.isMaster
+                    client.run(sku: skuID,
+                               quantity: self.config.quantity,
+                               orders: self.config.targetOrders,
+                               interval: self.config.orderInterval,
+                               progress: { msg in
+                                   DispatchQueue.main.async {
+                                       if isMaster { self.lastEvent = "主账号: \(msg)" }
+                                       else { self.followerResults[account.id] = msg }
+                                   }
+                               },
+                               finished: { ok, msg in
+                                   DispatchQueue.main.async {
+                                       if isMaster { self.lastEvent = "主账号: \(msg)" }
+                                       else { self.followerResults[account.id] = msg }
+                                       if !ok && fallback {
+                                           // API 失败自动回退页面模拟（不再二次回退）
+                                           self.lastEvent += " → 自动切换页面模拟模式"
+                                           self.startCampaign(skuID: skuID, allowAPIFallback: false)
+                                       }
+                                   }
+                               })
+                    group.leave()
+                }
+            }
+        }
+        group.notify(queue: .main) {}
     }
 
     /// 主账号自动下单指定 SKU（剪贴板/输入框确认后调用；短链先解析再进来）
